@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { PLAN_MODE_PERMISSIONS } from "../../plan/tools";
-import { initParser } from "../../shared/bash-parser/index";
+import { initParser } from "../src/bash-parser/index";
 import { checkPermission } from "../src/permission-check";
 import type { ParsedPermissions } from "../src/permission-parsing";
 import { collectAllSettings, mergePermissions, setPlanModePermissions } from "../src/settings-loading";

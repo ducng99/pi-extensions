@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
-import { initParser } from "../../../shared/bash-parser/index";
+import { initParser } from "../bash-parser/index";
 import { checkPermission } from "./check";
 import { classifyMock, makePerms } from "./test-helpers";
 import type { PermissionDecision } from "./types";

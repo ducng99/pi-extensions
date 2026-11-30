@@ -18,7 +18,6 @@
 
 import type { ExtensionAPI, ExtensionContext, SessionEntry, Theme, ToolCallEvent, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
-import { initParser } from "../shared/bash-parser/index";
 import {
     PERMISSION_PROXY_FLAG,
     PERMISSION_PROXY_TITLE,
@@ -29,6 +28,7 @@ import {
     type PermissionRequestEvent,
 } from "../shared/permission-proxy/index";
 import { type PermissionResult, PermissionSelector, type PermissionSelectorOption } from "../shared/tui-components/index";
+import { initParser } from "./src/bash-parser/index";
 import { loadClassifier } from "./src/classifier";
 import { formatConfirmMessage } from "./src/confirmation-message";
 import { checkPermission, type PermissionMode } from "./src/permission-check";

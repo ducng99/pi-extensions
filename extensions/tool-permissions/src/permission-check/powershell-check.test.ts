@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 
-import { initPowerShellParser } from "../../../shared/powershell-parser/index";
 import { parseClaudePerms } from "../permission-parsing";
+import { initPowerShellParser } from "../powershell-parser/index";
 import { checkPermission } from "./check";
 import { makePerms } from "./test-helpers";
 import { REASON_POWERSHELL_COMPLEX } from "./types";

@@ -1,8 +1,8 @@
-import { initParser, parseBashCommand } from "../../../shared/bash-parser/index";
 import { matchPattern } from "../../../shared/pattern-matching/index";
-import { initPowerShellParser, parsePowerShellCommand } from "../../../shared/powershell-parser/index";
-import type { LeafCommand, ParseResult } from "../../../shared/tree-sitter/types";
+import { initParser, parseBashCommand } from "../bash-parser/index";
+import { initPowerShellParser, parsePowerShellCommand } from "../powershell-parser/index";
 import { DEFAULT_ALLOWED_BASH_COMMANDS, DEFAULT_ALLOWED_POWERSHELL_COMMANDS } from "../tool-categories";
+import type { LeafCommand, ParseResult } from "../tree-sitter/types";
 import { REASON_BASH_COMPLEX, REASON_BASH_PARSE_ERROR, REASON_POWERSHELL_COMPLEX, REASON_POWERSHELL_PARSE_ERROR } from "./types";
 import { stripWrapperCommands } from "./wrapper-strip";
 

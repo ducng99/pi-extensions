@@ -1,4 +1,4 @@
-import type { LeafCommand } from "../../../shared/bash-parser/index";
+import type { LeafCommand } from "../bash-parser/index";
 
 /**
  * Result of stripping an executing wrapper keyword from a leaf command.

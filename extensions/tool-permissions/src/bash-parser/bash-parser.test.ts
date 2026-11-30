@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 
-import { initParser, parseBashCommand } from "../bash-parser/index";
+import { initParser, parseBashCommand } from "./index";
 
 /**
  * Helper: extract just the arg strings from parsed results.

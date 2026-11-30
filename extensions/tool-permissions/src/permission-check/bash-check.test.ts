@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 
-import { initParser } from "../../../shared/bash-parser/index";
+import { initParser } from "../bash-parser/index";
 import { parseClaudePerms } from "../permission-parsing";
 import { checkPermission } from "./check";
 import { makePerms } from "./test-helpers";
