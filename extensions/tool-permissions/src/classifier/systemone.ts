@@ -182,7 +182,7 @@ export function buildTranscriptLines(entries: SessionEntry[] | undefined): Array
             for (const block of msg.content) {
                 if (block?.type !== "toolCall") continue;
                 const { name, arguments: args } = block;
-                if (typeof name !== "string" || !args) continue;
+                if (typeof name !== "string" || !args || name == "codemode") continue;
                 lines.push({ [name]: toolDetail(name, args) });
             }
         }
@@ -236,6 +236,9 @@ async function requestLabel(
 ): Promise<PermissionDecision> {
     if (!registry) throw new ClassifierError("Decision classifier registry not loaded");
 
+    const timeoutSignal = AbortSignal.timeout(TIMEOUT_MS);
+    const signals = [options.signal, timeoutSignal].filter(Boolean) as AbortSignal[];
+
     let response: ClassifierResult;
     try {
         response = await registry.classify(model, {
@@ -258,7 +261,7 @@ async function requestLabel(
             },
         }, {
             timeoutMs: TIMEOUT_MS,
-            signal: options.signal,
+            signal: AbortSignal.any(signals),
             maxRetries: 0,
         });
     }
