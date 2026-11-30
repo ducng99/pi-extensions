@@ -5,9 +5,9 @@ import { getOutOfBoundsPath, isOutOfBounds } from "./bounds";
 describe("isOutOfBounds: bash commands", () => {
     const cwd = "/home/user/project";
 
-    // Bash bounds checking is handled in checkBashPermission with cd-aware
+    // Bash bounds checking is handled in checkShellPermission with cd-aware
     // effective cwd tracking. isOutOfBounds always returns false for bash.
-    test("returns false for bash command — bounds checked by checkBashPermission", () => {
+    test("returns false for bash command — bounds checked by checkShellPermission", () => {
         const result = isOutOfBounds("bash", { command: "cat /etc/passwd" }, cwd, []);
         expect(result).toBe(false);
     });

@@ -65,8 +65,13 @@ export default function (pi: ExtensionAPI) {
     const localFind = createFindTool(localCwd);
     const localGrep = createGrepTool(localCwd);
 
+    // Registering a tool activates it by default, even when it shadows a built-in one that the
+    // `defaultTools` setting removed (`-bash`). `defaultActive: false` keeps the override active
+    // only when its name is actually active - `defaultTools`, `--tools`, or a restored loadout -
+    // so an override never resurrects a disabled built-in.
     pi.registerTool({
         ...localRead,
+        defaultActive: false,
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localRead.execute(id, params, signal, onUpdate);
@@ -77,6 +82,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
         ...localWrite,
+        defaultActive: false,
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localWrite.execute(id, params, signal, onUpdate);
@@ -92,6 +98,7 @@ export default function (pi: ExtensionAPI) {
         // box and apply outputPad themselves); losing it makes the TUI wrap that output in
         // another padded Box, adding an extra 1-space of padding around the tool.
         renderShell: "self",
+        defaultActive: false,
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localEdit.execute(id, params, signal, onUpdate);
@@ -102,6 +109,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
         ...localBash,
+        defaultActive: false,
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localBash.execute(id, params, signal, onUpdate);
@@ -112,6 +120,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
         ...localLs,
+        defaultActive: false,
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localLs.execute(id, params, signal, onUpdate);
@@ -121,6 +130,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
         ...localFind,
+        defaultActive: false,
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localFind.execute(id, params, signal, onUpdate);
@@ -132,6 +142,7 @@ export default function (pi: ExtensionAPI) {
 
     pi.registerTool({
         ...localGrep,
+        defaultActive: false,
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localGrep.execute(id, params, signal, onUpdate);

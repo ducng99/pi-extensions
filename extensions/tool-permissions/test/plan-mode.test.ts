@@ -52,6 +52,35 @@ describe("plan-mode permission set (deny-focused)", () => {
         }
     });
 
+    test("PowerShell mutating cmdlets are denied in plan mode", async () => {
+        const commands = [
+            "Remove-Item -Recurse dist",
+            "rm dist",
+            "Set-Content notes.txt x",
+            "Add-Content notes.txt x",
+            "Out-File out.txt",
+            "New-Item new.txt",
+            "Move-Item a b",
+            "Copy-Item a b",
+            "Clear-Content notes.txt",
+            "iex \"Get-Date\"",
+            "Invoke-WebRequest https://example.com",
+            "Install-Module foo",
+            "Set-ExecutionPolicy Bypass",
+        ];
+        for (const cmd of commands) {
+            expect((await checkPermission("powershell", { command: cmd }, PLAN_MODE_PERMISSIONS, "/cwd")).decision, cmd)
+                .toBe("deny");
+        }
+    });
+
+    test("read-only PowerShell commands are not denied in plan mode", async () => {
+        for (const cmd of ["Get-ChildItem -Recurse", "Get-Content notes.md", "Select-String foo notes.md"]) {
+            expect((await checkPermission("powershell", { command: cmd }, PLAN_MODE_PERMISSIONS, "/cwd")).decision, cmd)
+                .not.toBe("deny");
+        }
+    });
+
     test("plan-mode deny rules take precedence over a user allow (defense in depth)", async () => {
         // User settings allow edit — but plan mode denies it, so merged result denies.
         const userSettings = {

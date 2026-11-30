@@ -18,7 +18,8 @@ export function buildArgString(toolName: string, input: Record<string, unknown>)
             const fp = input.path;
             return typeof fp === "string" ? fp : "";
         }
-        case "bash": {
+        case "bash":
+        case "powershell": {
             const cmd = input.command;
             return typeof cmd === "string" ? cmd : "";
         }

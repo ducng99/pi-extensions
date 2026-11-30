@@ -47,6 +47,11 @@ export function formatToolCall(
             const preview = command.length > 60 ? `${command.slice(0, 60)}...` : command;
             return themeFg("muted", "$ ") + themeFg("toolOutput", preview);
         }
+        case "powershell": {
+            const command = (args.command as string) || "...";
+            const preview = command.length > 60 ? `${command.slice(0, 60)}...` : command;
+            return themeFg("muted", "PS> ") + themeFg("toolOutput", preview);
+        }
         case "read": {
             const rawPath = (args.file_path || args.path || "...") as string;
             const filePath = shortenPath(rawPath);

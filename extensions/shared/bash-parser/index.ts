@@ -13,31 +13,16 @@
 //                 per leaf instead of for the whole input.
 //   - "error":    tree-sitter could not parse the input at all.
 
-import path from "path";
-import { fileURLToPath } from "url";
-import { Language, Node, Parser } from "web-tree-sitter";
+import { Node, Parser } from "web-tree-sitter";
+
+import { initTreeSitterRuntime, loadLanguageFrom, wasmPathFor } from "../tree-sitter/loader";
+import type { ParseResult } from "../tree-sitter/types";
 
 // ============================================================================
 // Types
 // ============================================================================
 
-export interface LeafCommand {
-    /** The reconstructed arg string for this top-level command */
-    argString: string;
-    /** The raw argument tokens as tree-sitter extracted them */
-    args: string[];
-    /** True if this leaf contains complex structures (subshells, heredocs, etc.) */
-    isComplex: boolean;
-    /** File targets of this command's redirections (`> out`, `2>> log`, `< in`), with outer quotes removed */
-    redirectTargets: string[];
-}
-
-// Alias for backward compatibility with tests
-export type ParsedCommand = LeafCommand;
-
-export type ParseResult
-    = | { kind: "commands"; commands: LeafCommand[] }
-        | { kind: "error" };
+export type { LeafCommand, ParsedCommand, ParseResult } from "../tree-sitter/types";
 
 interface ExtractedCommand {
     argString: string;
@@ -69,24 +54,12 @@ export async function initParser(): Promise<void> {
     initializationPromise = (async () => {
         try {
             // Initialize parser
-            await Parser.init();
+            await initTreeSitterRuntime();
             const parser = new Parser();
 
-            // Load bash language WASM
-            // Resolve relative to this source file (shared/bash-parser/index.ts -> tree-sitter-bash.wasm)
-            const srcDir = path.dirname(fileURLToPath(import.meta.url));
-            const wasmPath = path.join(srcDir, "tree-sitter-bash.wasm");
-
-            let bashLanguage: Language | null = null;
-            try {
-                bashLanguage = await Language.load(wasmPath);
-            }
-            catch (e) {
-                throw new Error(
-                    `Failed to load tree-sitter-bash.wasm from ${wasmPath}: ${typeof e === "object" && e !== null && "message" in e ? e.message : "unknown"}`,
-                    { cause: e },
-                );
-            }
+            // Load bash language WASM vendored next to this file
+            const wasmPath = wasmPathFor(import.meta.url, "tree-sitter-bash.wasm");
+            const bashLanguage = await loadLanguageFrom(wasmPath, "tree-sitter-bash.wasm");
 
             if (!bashLanguage) {
                 throw new Error("Could not find tree-sitter-bash.wasm in any expected location");

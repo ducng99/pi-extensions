@@ -24,6 +24,10 @@ export type PermissionDecision = {
 export const REASON_BASH_PARSE_ERROR = "Unable to parse the command";
 /** Reason shown when a bash command uses complex structures we don't analyze. */
 export const REASON_BASH_COMPLEX = "Command uses complex structures";
+/** Reason shown when a PowerShell command could not be parsed by tree-sitter. */
+export const REASON_POWERSHELL_PARSE_ERROR = "Unable to parse the command";
+/** Reason shown when a PowerShell command uses complex structures we don't analyze. */
+export const REASON_POWERSHELL_COMPLEX = "Command uses complex structures";
 /** Reason shown when the auto mode classifier denies a tool call. */
 export const REASON_AUTO_MODE_DENIED = "Tool call is denied by auto mode classifier";
 
@@ -37,10 +41,10 @@ export const REASON_AUTO_MODE_DENIED = "Tool call is denied by auto mode classif
 export type PermissionMode = "auto" | "allow" | "off";
 
 /**
- * Builds the compact {@link ClassifierSessionContext} fed to the bash
+ * Builds the compact {@link ClassifierSessionContext} fed to the shell command
  * classifier. Async because it may run `git status` once. The provider is
  * called lazily — only when a command actually reaches the classifier — so
- * non-bash tool calls and rule-resolved bash commands pay nothing.
+ * non-shell tool calls and rule-resolved shell commands pay nothing.
  */
 export type SessionContextProvider = () => Promise<ClassifierSessionContext>;
 /** Returns the live session entries for transcript-based classifiers (LLM backend). Sync — no git work. */

@@ -1,16 +1,16 @@
 import type { ParsedPermissions } from "../tool-permissions/src/permission-parsing";
 
 /** Tools available while plan mode is active. */
-export const PLAN_TOOL_NAMES = new Set(["read", "bash", "grep", "find", "ls", "ask_user_questions", "webfetch", "websearch", "write_plan", "edit_plan"]);
+export const PLAN_TOOL_NAMES = new Set(["read", "bash", "powershell", "grep", "find", "ls", "ask_user_questions", "webfetch", "websearch", "write_plan", "edit_plan"]);
 
 /** Plan tools whose completion should trigger the "what next?" prompt. */
 export const PLAN_WRITE_TOOLS = new Set(["write_plan", "edit_plan"]);
 
 /**
  * Plan-mode permission set emitted so tool-permissions can gate plan-mode tool
- * calls. It is deny-focused: mutating tools and destructive bash commands are
+ * calls. It is deny-focused: mutating tools and destructive shell commands are
  * blocked outright, while everything else flows through the user's own settings
- * (bash defaults to "ask" when not explicitly allowed).
+ * (shell tools default to "ask" when not explicitly allowed).
  */
 export const PLAN_MODE_PERMISSIONS: ParsedPermissions = {
     allow: [
@@ -64,6 +64,34 @@ export const PLAN_MODE_PERMISSIONS: ParsedPermissions = {
         { category: "bash", pattern: "apt *" },
         { category: "bash", pattern: "apt-get *" },
         { category: "bash", pattern: "brew *" },
+        // PowerShell filesystem mutators (matched case-insensitively)
+        { category: "bash", pattern: "remove-item *" },
+        { category: "bash", pattern: "rm *" },
+        { category: "bash", pattern: "del *" },
+        { category: "bash", pattern: "erase *" },
+        { category: "bash", pattern: "rd *" },
+        { category: "bash", pattern: "clear-content *" },
+        { category: "bash", pattern: "set-content *" },
+        { category: "bash", pattern: "add-content *" },
+        { category: "bash", pattern: "out-file *" },
+        { category: "bash", pattern: "new-item *" },
+        { category: "bash", pattern: "rename-item *" },
+        { category: "bash", pattern: "move-item *" },
+        { category: "bash", pattern: "move *" },
+        { category: "bash", pattern: "copy-item *" },
+        { category: "bash", pattern: "copy *" },
+        // PowerShell process / download / shell mutators
+        { category: "bash", pattern: "stop-process *" },
+        { category: "bash", pattern: "kill *" },
+        { category: "bash", pattern: "start-process *" },
+        { category: "bash", pattern: "invoke-expression *" },
+        { category: "bash", pattern: "iex *" },
+        { category: "bash", pattern: "invoke-item *" },
+        { category: "bash", pattern: "invoke-webrequest *" },
+        { category: "bash", pattern: "iwr *" },
+        { category: "bash", pattern: "install-module *" },
+        { category: "bash", pattern: "install-package *" },
+        { category: "bash", pattern: "set-executionpolicy *" },
     ],
     additionalDirectories: [],
 };

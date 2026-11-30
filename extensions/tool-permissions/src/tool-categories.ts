@@ -7,6 +7,7 @@ export const TOOL_CATEGORY: Record<string, string> = {
     write: "edit",
     patch: "edit",
     bash: "bash",
+    powershell: "bash",
     read: "read",
     grep: "grep",
     find: "bash",
@@ -54,4 +55,42 @@ export const DEFAULT_ALLOWED_BASH_COMMANDS = new Set([
     // Command lookup (read-only)
     "type",
     "which",
+]);
+
+// ============================================================================
+// Default Allowed PowerShell Commands
+// ============================================================================
+
+/**
+ * PowerShell commands (cmdlets and aliases, lowercase) that are allowed by
+ * default because they are read-only: they cannot read/output file contents
+ * and have no side effects. Anything that can read file contents
+ * (`Get-Content`, `cat`, `type`, `gc`) is deliberately absent, and `cd` has its
+ * own auto-allow logic with bounds checking. Users can still override these by
+ * adding explicit deny or ask rules.
+ */
+export const DEFAULT_ALLOWED_POWERSHELL_COMMANDS = new Set([
+    "pwd",
+    "get-location",
+    "gl",
+    "ls",
+    "get-childitem",
+    "gci",
+    "dir",
+    "echo",
+    "write-output",
+    "write-host",
+    "write",
+    "sleep",
+    "start-sleep",
+    "get-date",
+    "get-command",
+    "gcm",
+    "get-help",
+    "help",
+    "man",
+    "test-path",
+    "out-null",
+    "get-verb",
+    "get-host",
 ]);

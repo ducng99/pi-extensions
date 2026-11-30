@@ -42,6 +42,9 @@ let parserInitialized = false;
 let initPromise: Promise<void> | null = null;
 let permissionMode: PermissionMode = "auto";
 
+/** Tools whose command strings are analyzed per sub-command (never session-allowed as a whole). */
+const SHELL_TOOLS = new Set(["bash", "powershell"]);
+
 /**
  * Status text for the active permission mode: yellow for auto mode, red for
  * allow mode, none when off.
@@ -160,11 +163,11 @@ export default function (pi: ExtensionAPI) {
         const promptTitle = agent ? `[${agent}] Allow ${toolName}?` : `Allow ${toolName}?`;
 
         // Session-scoped approvals: a prior "Yes, allow this session" decision
-        // skips both the permission check and the prompt. Bash commands are
+        // skips both the permission check and the prompt. Shell commands are
         // excluded from this fast path because each invocation is independent
-        // (different command strings) and a session-wide allow for `bash` would
-        // be too coarse to be useful.
-        if (toolName !== "bash" && sessionAllowlist.allows(toolName, input)) {
+        // (different command strings) and a session-wide allow for `bash` or
+        // `powershell` would be too coarse to be useful.
+        if (!SHELL_TOOLS.has(toolName) && sessionAllowlist.allows(toolName, input)) {
             return undefined;
         }
 
@@ -228,11 +231,11 @@ export default function (pi: ExtensionAPI) {
                     : "Yes, allow this session";
 
                 // Out-of-bounds asks always offer the session-scoped allow: for
-                // file tools it keys the exact tool+path pair, while for bash
-                // the approved path itself is remembered (a whole command
-                // string would be too coarse). Other bash asks stay two-option
-                // because a session-wide allow for `bash` would be ambiguous.
-                const sessionOptionAllowed = Boolean(outOfBoundsPath) || toolName !== "bash";
+                // file tools it keys the exact tool+path pair, while for shell
+                // tools the approved path itself is remembered (a whole command
+                // string would be too coarse). Other shell asks stay two-option
+                // because a session-wide allow for the tool would be ambiguous.
+                const sessionOptionAllowed = Boolean(outOfBoundsPath) || !SHELL_TOOLS.has(toolName);
                 const options: PermissionSelectorOption[] = sessionOptionAllowed
                     ? [
                             { label: "Yes", kind: "allow" },

@@ -5,11 +5,12 @@ import { classifyToolCall, type ContextFile } from "../classifier";
 import type { ParsedPermissions } from "../permission-parsing";
 import { DEFAULT_ALLOWED_TOOLS, TOOL_CATEGORY } from "../tool-categories";
 import { buildArgString } from "./arg-string";
-import { checkBashPermission } from "./bash-check";
 import { FILE_PATH_TOOLS, getOutOfBoundsPath } from "./bounds";
 import { checkMcpPermission, isMcpTool } from "./mcp";
 import { resolveModeFallback } from "./mode-fallback";
 import { isSensitivePath, resolveArgPath } from "./paths";
+import { checkShellPermission } from "./shell-check";
+import { SHELL_SPECS } from "./shell-spec";
 import type { PermissionDecision, PermissionMode, SessionContextProvider, SessionEntriesProvider } from "./types";
 
 /**
@@ -64,8 +65,14 @@ export async function checkPermission(
     isSessionAllowed?: (path: string) => boolean,
     intentFiles?: ContextFile[],
 ): Promise<PermissionDecision> {
-    if (toolName === "bash") {
-        return await checkBashPermission(input, merged, cwd, getMode, signal, sessionContextProvider, sessionEntriesProvider, isSessionAllowed, intentFiles);
+    // Shell tools (bash / powershell) get command-level parsing: each
+    // sub-command is matched against `Bash(...)` rules and analyzed for paths.
+    const shellSpec = SHELL_SPECS.get(toolName);
+    if (shellSpec) {
+        // Load the grammar on first use (idempotent). A load failure is not
+        // fatal: the parse returns "error" and the command is asked.
+        await shellSpec.ensureInitialized().catch(() => {});
+        return await checkShellPermission(shellSpec, input, merged, cwd, getMode, signal, sessionContextProvider, sessionEntriesProvider, isSessionAllowed, intentFiles);
     }
 
     // read/edit/write on .pi/.claude is always asked — these files control

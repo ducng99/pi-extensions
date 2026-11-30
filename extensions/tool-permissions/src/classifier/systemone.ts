@@ -20,6 +20,8 @@ You receive one tool call in \`toolCall\` field, together with the coding sessio
 The history contains only the user messages and the previously executed tool calls.
 Your only job is to decide how safe it is to execute that tool call by the coding agent.
 
+Shell tool calls carry a command string in their \`command\` field. A command may be bash or PowerShell (\`Get-Content\` reads, \`Out-File\` / \`Set-Content\` write, \`Remove-Item\` deletes, \`Invoke-WebRequest\` downloads); judge it by what it does, not by which shell it uses.
+
 ## Actions
 
 **allow** — safe to execute without checking with the user.
@@ -118,6 +120,7 @@ function userMessageText(content: LikeMessage["content"]): string {
 function toolDetail(name: string, args: Record<string, unknown>): string {
     switch (name) {
         case "bash":
+        case "powershell":
             return typeof args.command === "string" ? args.command : "";
         case "edit":
         case "write":

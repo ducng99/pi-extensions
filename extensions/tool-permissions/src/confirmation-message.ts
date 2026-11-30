@@ -25,6 +25,16 @@ export function formatConfirmMessage(theme: Theme, toolName: string, input: Reco
             }
             break;
         }
+        case "powershell": {
+            let command = input.command;
+            if (typeof command === "string") {
+                if (hasUI === false) {
+                    command = truncateHead(command, { maxLines: 10, maxBytes: 1000 });
+                }
+                lines.push(`PowerShell: ${command}`);
+            }
+            break;
+        }
         case "grep": {
             const pattern = input.pattern ?? "";
             const path = input.path ?? cwd;

@@ -1,29 +1,27 @@
-import { parseBashCommand } from "../../../shared/bash-parser/index";
-import { matchPattern } from "../../../shared/pattern-matching/index";
 import { classifyToolCall, type ContextFile } from "../classifier";
 import type { ParsedPermissions } from "../permission-parsing";
 import type { ClassifierSessionContext } from "../session-context";
-import { DEFAULT_ALLOWED_BASH_COMMANDS } from "../tool-categories";
 import { appendLog } from "./log";
 import { resolveModeFallback } from "./mode-fallback";
 import { extractPathArgs } from "./path-extraction";
 import { isOutOfBoundsPath, isSensitivePath, resolveArgPath } from "./paths";
+import type { ShellSpec } from "./shell-spec";
 import type { PermissionDecision, PermissionMode, SessionContextProvider, SessionEntriesProvider } from "./types";
-import { REASON_BASH_COMPLEX, REASON_BASH_PARSE_ERROR } from "./types";
-import { stripWrapperCommands } from "./wrapper-strip";
 
 /**
- * Extract and validate the target directory of a `cd <path>` command.
- * Returns the resolved path if the cd is in-bounds, otherwise null.
+ * Extract and validate the target directory of a `cd <path>` command (or its
+ * PowerShell equivalent). Returns the resolved path if the cd is in-bounds,
+ * otherwise null.
  */
 function getCdTarget(
+    spec: ShellSpec,
     args: string[],
     resolveCwd: string,
     boundaryCwd: string,
     additionalDirs: string[],
     isSessionAllowed?: (path: string) => boolean,
 ): string | null {
-    if (args.length < 1 || args[0] !== "cd") return null;
+    if (args.length < 1 || !spec.cdCommands.has(spec.normalizeName(args[0]!))) return null;
 
     let targetPath = "";
     for (let i = 1; i < args.length; i++) {
@@ -97,7 +95,7 @@ function findOutOfBoundsPath(
 }
 
 /**
- * Check bash command permissions.
+ * Check shell command permissions (bash or PowerShell, per `spec`).
  *
  * Flow for each parsed sub-command:
  *   1. Deny match    → deny tool call
@@ -108,7 +106,8 @@ function findOutOfBoundsPath(
  *   6. Query classifier
  *   7. Otherwise     → ask user
  */
-export async function checkBashPermission(
+export async function checkShellPermission(
+    spec: ShellSpec,
     input: Record<string, unknown>,
     merged: ParsedPermissions,
     cwd: string,
@@ -122,18 +121,19 @@ export async function checkBashPermission(
     const cmd = input.command;
     if (typeof cmd !== "string") return { decision: "ask" };
 
+    // Both shells are gated by the same `Bash(...)` rule category.
     const category = "bash";
 
     // 1. Parse with tree-sitter first.
-    const parseResult = parseBashCommand(cmd);
+    const parseResult = spec.parse(cmd);
 
     if (parseResult.kind === "error") {
-        return { decision: "ask", reason: REASON_BASH_PARSE_ERROR };
+        return { decision: "ask", reason: spec.parseErrorReason };
     }
 
     // Wrapper keywords execute their remainder,
     // so evaluate the wrapped commands without them.
-    const commands = parseResult.commands.flatMap(stripWrapperCommands);
+    const commands = parseResult.commands.flatMap(spec.stripWrappers);
     if (commands.length === 0) {
         return { decision: "allow" };
     }
@@ -141,7 +141,7 @@ export async function checkBashPermission(
     // 1. Deny
     for (const leafCmd of commands) {
         for (const rule of merged.deny) {
-            if (rule.category === category && matchPattern(rule.pattern, leafCmd.argString)) {
+            if (rule.category === category && spec.matchRule(rule.pattern, leafCmd)) {
                 return { decision: "deny" };
             }
         }
@@ -150,7 +150,7 @@ export async function checkBashPermission(
     // 2. Ask
     for (const leafCmd of commands) {
         for (const rule of merged.ask) {
-            if (rule.category === category && matchPattern(rule.pattern, leafCmd.argString)) {
+            if (rule.category === category && spec.matchRule(rule.pattern, leafCmd)) {
                 return { decision: "ask" };
             }
         }
@@ -206,13 +206,13 @@ export async function checkBashPermission(
         // Complex leaves only get deny-rule checking (already done above); for
         // everything else, ask — or consult the classifier in automode.
         if (leafCmd.isComplex) {
-            shouldAllow = { decision: "ask", reason: REASON_BASH_COMPLEX };
+            shouldAllow = { decision: "ask", reason: spec.complexReason };
             break;
         }
 
         // 4a. `cd` auto-allow, and update the effective cwd for later commands.
         if (effectiveCwd) {
-            const cdTarget = getCdTarget(leafCmd.args, effectiveCwd, cwd, additionalDirs, isSessionAllowed);
+            const cdTarget = getCdTarget(spec, leafCmd.args, effectiveCwd, cwd, additionalDirs, isSessionAllowed);
             if (cdTarget) {
                 effectiveCwd = cdTarget;
                 continue;
@@ -222,15 +222,15 @@ export async function checkBashPermission(
         // 4b. Allow rule match.
         let allowMatched = false;
         for (const rule of merged.allow) {
-            if (rule.category === category && matchPattern(rule.pattern, leafCmd.argString)) {
+            if (rule.category === category && spec.matchRule(rule.pattern, leafCmd)) {
                 allowMatched = true;
                 break;
             }
         }
         if (allowMatched) continue;
 
-        // 4c. Default allowed bash commands (safe, cannot read file contents).
-        if (leafCmd.args.length > 0 && DEFAULT_ALLOWED_BASH_COMMANDS.has(leafCmd.args[0]!)) {
+        // 4c. Default allowed commands (safe, cannot read file contents).
+        if (spec.isDefaultAllowed(leafCmd.args)) {
             continue;
         }
 
@@ -238,7 +238,7 @@ export async function checkBashPermission(
     }
 
     if (shouldAllow.decision === "ask") {
-        // Log context + bash command for LLM training data
+        // Log context + the command for LLM training data
         const sessionCtx = await getSessionCtx();
         appendLog({
             command: cmd,
@@ -248,14 +248,14 @@ export async function checkBashPermission(
             recentToolCalls: sessionCtx?.recentToolCalls,
             agentTouchedFiles: sessionCtx?.agentTouchedFiles,
             lastUserPrompt: sessionCtx?.lastUserPrompt,
-            category: "bash",
+            category: spec.toolName,
             reason: shouldAllow.reason,
         }).catch(() => {});
         const mode = getMode?.() ?? "off";
         if (mode === "allow") return { decision: "allow" };
         if (mode === "auto") {
-            return await resolveModeFallback("bash", input, mode, signal, async () =>
-                classifyToolCall("bash", input, signal, await getSessionCtx(), sessionEntriesProvider?.(), merged, intentFiles),
+            return await resolveModeFallback(spec.toolName, input, mode, signal, async () =>
+                classifyToolCall(spec.toolName, input, signal, await getSessionCtx(), sessionEntriesProvider?.(), merged, intentFiles),
             );
         }
         return { decision: "ask", reason: shouldAllow.reason };

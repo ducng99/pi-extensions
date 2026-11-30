@@ -1,4 +1,4 @@
-// Bounded session context delivered to the bash command classifier.
+// Bounded session context delivered to the shell command classifier.
 //
 // Everything here derives from `ctx.sessionManager.getEntries()` — the single
 // source of truth for session history — plus a lazy `git status`/remote-host
@@ -40,7 +40,7 @@ export interface ExecFn {
 // Bounding constants. Keep the block tiny — one-token local model.
 const MAX_RECENT_TOOL_CALLS = 12;
 const MAX_AGENT_TOUCHED_FILES = 30;
-const MAX_BASH_ARG = 120;
+const MAX_COMMAND_ARG = 120;
 const MAX_USER_PROMPT = 300;
 const MAX_GIT_STATUS_LINES = 40;
 const MAX_GIT_STATUS_BYTES = 2048;
@@ -80,6 +80,7 @@ function summarizeToolCall(name: string, args: Record<string, unknown>): string 
     let arg = "";
     switch (name) {
         case "bash":
+        case "powershell":
             arg = typeof args.command === "string" ? args.command : "";
             break;
         case "edit":
@@ -97,7 +98,7 @@ function summarizeToolCall(name: string, args: Record<string, unknown>): string 
             break;
         // default: arg stays "" (set by the initial assignment)
     }
-    if (name === "bash") arg = truncate(arg, MAX_BASH_ARG);
+    if (name === "bash" || name === "powershell") arg = truncate(arg, MAX_COMMAND_ARG);
     return `${name}: ${arg}`;
 }
 

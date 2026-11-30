@@ -23,6 +23,8 @@ Pi coding agent extension project containing extensions and shared utilities. Ex
 - `extensions/claude-md` — Adds `~/.claude/CLAUDE.md`, `~/.claude/CLAUDE.local.md` and `<cwd>/CLAUDE.local.md` to the system prompt context files, and sends nested `AGENTS.md`/`CLAUDE.md`/`CLAUDE.local.md` files as a message when the read tool reads a file under them, and adds `~/.claude/skills` and `<cwd>/.claude/skills` (trusted projects only) as skill locations
 - `extensions/shared/` — Reusable utilities:
   - `bash-parser` — Tree-sitter based bash command parser (requires WASM initialization via `initParser()`)
+  - `powershell-parser` — Tree-sitter based PowerShell command parser (requires WASM initialization via `initPowerShellParser()`)
+  - `tree-sitter` — Shared tree-sitter runtime/language loading used by the shell parsers
   - `tui-components` — Reusable TUI components (`PermissionSelector`, `InlineInput`, `NoInputInline`)
   - `config-helpers` — Path helpers for claude config file locations
   - `jsonc-utils` — Strips JSONC comments
@@ -57,6 +59,6 @@ Pi coding agent extension project containing extensions and shared utilities. Ex
 
 ## Tool Permissions
 
-- `find` and `ls` map to the `bash` permission category; `edit` and `write` map to `edit`
+- `find`, `ls` and `powershell` map to the `bash` permission category; `edit` and `write` map to `edit`. PowerShell commands are parsed with tree-sitter and matched against the same `Bash(...)` rules, case-insensitively
 - Subagents start with the `--permission-proxy` flag (registered by tool-permissions) and make no decisions themselves: each tool call is sent to the main process over an RPC `input` request (`pi:permission-request:v1`), decided with the main session's mode, allowlist and prompts, with the classifier seeing only the child's transcript. The subagent definition's tools/disallowedTools are merged last; precedence within merges is deny > ask > allow
 - Project-local subagents require user confirmation when the project isn't trusted
