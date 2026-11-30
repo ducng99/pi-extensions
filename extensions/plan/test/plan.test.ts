@@ -168,13 +168,13 @@ describe("plan extension tools", () => {
         expect(await readFile(res.details.fullPath, "utf8")).toBe("# Plan\n\ndo things");
     });
 
-    test("edit_plan delegates old_text/new_text to pi's edit tool and returns updated content", async () => {
+    test("edit_plan delegates edits to pi's edit tool and returns updated content", async () => {
         const h = setupHarness();
         dir = await mkdtemp(join(tmpdir(), "plan-test-"));
         await h.togglePlan(dir);
         await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
 
-        const res = await h.executeTool("edit_plan", { filename: "plan", old_text: "two", new_text: "TWO" }, dir);
+        const res = await h.executeTool("edit_plan", { filename: "plan", edits: [{ oldText: "two", newText: "TWO" }] }, dir);
         expect(await readFile(res.details.fullPath, "utf8")).toBe("one TWO three");
     });
 
@@ -197,7 +197,7 @@ describe("plan extension tools", () => {
         await h.agentSettled(dir);
         expect(h.selectCount()).toBe(1);
 
-        const edited = await h.executeTool("edit_plan", { filename: "plan", old_text: "two", new_text: "TWO" }, dir);
+        const edited = await h.executeTool("edit_plan", { filename: "plan", edits: [{ oldText: "two", newText: "TWO" }] }, dir);
         await h.executionEnd("edit_plan", dir, edited.details);
         await h.agentSettled(dir);
         expect(h.selectCount()).toBe(2);

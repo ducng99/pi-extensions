@@ -99,14 +99,14 @@ describe("checkPermission: powershell bounds", () => {
 
     test("out-of-bounds path argument asks with the resolved path", async () => {
         const perms = makePerms({});
-        const result = await checkPermission("powershell", { command: "Get-Content ..\\..\\secret.txt" }, perms, cwd);
+        const result = await checkPermission("powershell", { command: "Get-Content ../../secret.txt" }, perms, cwd);
         expect(result.decision).toBe("ask");
         expect(result.outOfBoundsPath).toContain("secret.txt");
     });
 
     test("out-of-bounds redirection target asks with the resolved path", async () => {
         const perms = makePerms({});
-        const result = await checkPermission("powershell", { command: "Get-ChildItem > ..\\..\\out.txt" }, perms, cwd);
+        const result = await checkPermission("powershell", { command: "Get-ChildItem > ../../out.txt" }, perms, cwd);
         expect(result.decision).toBe("ask");
         expect(result.outOfBoundsPath).toContain("out.txt");
     });
