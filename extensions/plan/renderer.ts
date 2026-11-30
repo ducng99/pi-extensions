@@ -121,9 +121,9 @@ export function createPlanPrompt(
         const w = Math.max(1, Math.floor(width));
         if (w !== currentWidth) {
             currentWidth = w;
-            planLines = isError || !content
+            planLines = (isError || !content)
                 ? [theme.fg(isError ? "error" : "warning", content || "(plan content unavailable)")]
-                : markdown.render(w);
+                : Array.from(markdown.render(w));
             maxScrollTop = Math.max(0, planLines.length - planViewport);
             scrollTop = Math.min(scrollTop, maxScrollTop);
         }

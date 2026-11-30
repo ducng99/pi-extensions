@@ -77,6 +77,9 @@ export function formatConfirmMessage(theme: Theme, toolName: string, input: Reco
                 const server = idx === -1 ? toolName.slice("mcp__".length) : toolName.slice("mcp__".length, idx);
                 const tool = idx === -1 ? "" : toolName.slice(idx + 2);
                 lines.push(`MCP ${server}: ${tool}`);
+                if (Object.keys(input).length > 0) {
+                    lines.push(`Args: ${JSON.stringify(input, null, 2)}`);
+                }
             }
             else {
                 lines.push(`Tool: ${toolName}`);
