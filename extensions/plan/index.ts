@@ -295,7 +295,7 @@ export default function planExtension(pi: ExtensionAPI) {
             const fullPath = join(dir, filename);
 
             const writeToolDef = createWriteToolDefinition(ctx.cwd);
-            await writeToolDef.execute(
+            const writeResult = await writeToolDef.execute(
                 "write_plan",
                 { path: fullPath, content: params.content },
                 _signal,
@@ -304,7 +304,8 @@ export default function planExtension(pi: ExtensionAPI) {
             );
 
             return {
-                content: [{ type: "text", text: "Plan created" }],
+                isError: writeResult.isError,
+                content: writeResult.isError ? writeResult.content : [{ type: "text", text: "Plan created" }],
                 details: { filename, fullPath },
             };
         },
@@ -340,7 +341,7 @@ export default function planExtension(pi: ExtensionAPI) {
             const fullPath = join(plansDir(ctx.cwd), filename);
 
             const editToolDef = createEditToolDefinition(ctx.cwd);
-            await editToolDef.execute(
+            const editResult = await editToolDef.execute(
                 "edit_plan",
                 { path: fullPath, edits: params.edits },
                 _signal,
@@ -349,7 +350,8 @@ export default function planExtension(pi: ExtensionAPI) {
             );
 
             return {
-                content: [{ type: "text", text: "Plan updated" }],
+                isError: editResult.isError,
+                content: editResult.content,
                 details: { filename, fullPath },
             };
         },
