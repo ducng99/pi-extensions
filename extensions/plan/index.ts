@@ -25,7 +25,8 @@ import { join } from "path";
 import type Type from "typebox";
 
 import { PLAN_GUIDE_PROMPT } from "./prompt";
-import { createPlanPrompt } from "./renderer";
+import type { PlanChoice } from "./renderer";
+import { createPlanPrompt, PLAN_OPTIONS } from "./renderer";
 import type { PlanDetails } from "./schema";
 import { EditPlanParams, WritePlanParams } from "./schema";
 import { PLAN_MODE_PERMISSIONS, PLAN_TOOL_NAMES, PLAN_WRITE_TOOLS } from "./tools";
@@ -198,45 +199,44 @@ export default function planExtension(pi: ExtensionAPI) {
         const content = await readFile(plan.fullPath, "utf8");
         const filename = plan.filename;
 
-        const options = [
-            "Implement now — exit plan mode and continue working",
-            "Clear & implement — start a new session and implement the plan",
-            "Compact & implement — compact the context and implement the plan",
-            "Chat more — stay in plan mode and keep chatting",
-        ];
-
         // TUI: show the plan (Markdown) above a SelectList of next steps, as a
         // fullscreen overlay. The component is removed from the UI as soon as
         // the user answers.
-        const choice = ctx.mode === "tui"
-            ? await ctx.ui.custom<string>(
-                    (tui, theme, _keybindings, done) =>
-                        createPlanPrompt(filename, content, {
-                            tui,
-                            theme,
-                            isError: plan.isError,
-                            done,
-                        }),
-                    {
-                        overlay: true,
-                        overlayOptions: {
-                            width: "100%",
-                            maxHeight: "100%",
-                            margin: 0,
-                            anchor: "top-left",
-                        },
+        let choice: PlanChoice | undefined;
+        if (ctx.mode === "tui") {
+            choice = await ctx.ui.custom<PlanChoice>(
+                (tui, theme, _keybindings, done) =>
+                    createPlanPrompt(filename, content, {
+                        tui,
+                        theme,
+                        isError: plan.isError,
+                        done,
+                    }),
+                {
+                    overlay: true,
+                    overlayOptions: {
+                        width: "100%",
+                        maxHeight: "100%",
+                        margin: 0,
+                        anchor: "top-left",
                     },
-                )
-            : await ctx.ui.select("Plan ready — what next?", options);
+                },
+            );
+        }
+        else {
+            const labels = PLAN_OPTIONS.map(option => `${option.label} - ${option.description}`);
+            const picked = await ctx.ui.select("Plan ready - what next?", labels);
+            choice = PLAN_OPTIONS.find((_, index) => labels[index] === picked)?.value;
+        }
 
-        if (choice?.startsWith("Implement now")) {
+        if (choice === "implement") {
             deactivatePlanMode(ctx);
             pi.sendUserMessage("Implement the plan now");
         }
-        else if (choice?.startsWith("Clear & implement")) {
+        else if (choice === "clear-implement") {
             pi.sendUserMessage(`/${IMPLEMENT_FRESH_COMMAND} ${plan.fullPath}`, { expandPromptTemplates: true });
         }
-        else if (choice?.startsWith("Compact & implement")) {
+        else if (choice === "compact-implement") {
             deactivatePlanMode(ctx);
             ctx.compact({
                 onComplete: () => {

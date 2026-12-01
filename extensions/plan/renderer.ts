@@ -57,24 +57,30 @@ function buildMarkdownTheme(theme: Theme) {
 // border, spacer, help
 const CHROME_LINES = 13;
 
-const PLAN_OPTIONS: SelectItem[] = [
+export type PlanChoice = "implement" | "clear-implement" | "compact-implement" | "chat";
+
+export interface PlanOption extends SelectItem {
+    value: PlanChoice;
+}
+
+export const PLAN_OPTIONS: PlanOption[] = [
     {
-        value: "Implement now — exit plan mode and continue working",
+        value: "implement",
         label: "Implement now",
         description: "Exit plan mode and continue working",
     },
     {
-        value: "Clear & implement — start a new session and implement the plan",
+        value: "clear-implement",
         label: "Clear & implement",
         description: "Start a new session and implement the plan",
     },
     {
-        value: "Compact & implement — compact the context and implement the plan",
+        value: "compact-implement",
         label: "Compact & implement",
         description: "Compact the current session, then implement the plan",
     },
     {
-        value: "Chat more — stay in plan mode and keep chatting",
+        value: "chat",
         label: "Chat more",
         description: "Stay in plan mode and keep chatting",
     },
@@ -85,7 +91,7 @@ export interface PlanPromptCallbacks {
     theme: Theme;
     /** True when the underlying tool result was an error (rendered as plain text). */
     isError?: boolean;
-    done: (choice: string) => void;
+    done: (choice: PlanChoice) => void;
 }
 
 /**
@@ -104,9 +110,9 @@ export function createPlanPrompt(
         scrollInfo: text => theme.fg("dim", text),
         noMatch: text => theme.fg("warning", text),
     });
-    selectList.onSelect = item => done(item.value);
+    selectList.onSelect = item => done(item.value as PlanChoice);
     // Esc / Ctrl+C: same behaviour as "Chat more" — keep plan mode, end the turn.
-    selectList.onCancel = () => done("Chat more — stay in plan mode and keep chatting");
+    selectList.onCancel = () => done("chat");
 
     const markdown = new Markdown(content, 1, 0, buildMarkdownTheme(theme));
 

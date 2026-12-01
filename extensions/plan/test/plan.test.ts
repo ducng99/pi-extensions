@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { default as planExtension } from "../index";
-import { createPlanPrompt } from "../renderer";
+import { createPlanPrompt, PLAN_OPTIONS } from "../renderer";
 import type { PlanDetails } from "../schema";
 
 // ============================================================================
@@ -79,7 +79,10 @@ function setupHarness() {
     planExtension(fakePi as never);
 
     const uiCalls = { prompts: 0 };
-    let nextChoice = "Chat more — stay in plan mode and keep chatting";
+    let nextChoice = "chat";
+    let uiMode = "tui";
+    const selectCalls: { title: string; options: string[] }[] = [];
+    let selectAnswer: (options: string[]) => string | undefined = () => undefined;
     const newSessionCalls: { parentSession?: string }[] = [];
     const replacementMessages: string[] = [];
     const compactCalls: { failWith?: Error }[] = [];
@@ -88,7 +91,7 @@ function setupHarness() {
     const ctx = (cwd: string, isIdle = true) => ({
         cwd,
         hasUI: true,
-        mode: "tui",
+        mode: uiMode,
         isIdle: () => isIdle,
         abort: () => {},
         compact: (options: { onComplete?: (result: unknown) => void; onError?: (error: Error) => void }) => {
@@ -119,9 +122,10 @@ function setupHarness() {
                 comp.render(80);
                 return nextChoice;
             },
-            select: () => {
+            select: (title: string, options: string[]) => {
                 uiCalls.prompts++;
-                return Promise.resolve(nextChoice);
+                selectCalls.push({ title, options: [...options] });
+                return Promise.resolve(selectAnswer(options));
             },
         },
     });
@@ -151,6 +155,13 @@ function setupHarness() {
         setChoice: (choice: string) => {
             nextChoice = choice;
         },
+        setMode: (mode: string) => {
+            uiMode = mode;
+        },
+        setSelectAnswer: (answer: (options: string[]) => string | undefined) => {
+            selectAnswer = answer;
+        },
+        selectCalls: () => selectCalls.map(call => ({ ...call })),
         runCommand: (name: string, args: string, cwd: string) => commands.get(name)!.handler(args, ctx(cwd)),
         newSessionCalls: () => [...newSessionCalls],
         replacementMessages: () => [...replacementMessages],
@@ -225,7 +236,7 @@ describe("plan extension tools", () => {
         const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
         await h.executionEnd("write_plan", dir, written.details);
 
-        h.setChoice("Clear & implement — start a new session and implement the plan");
+        h.setChoice("clear-implement");
         await h.agentSettled(dir);
 
         const planPath = written.details.fullPath;
@@ -243,7 +254,7 @@ describe("plan extension tools", () => {
         const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
         await h.executionEnd("write_plan", dir, written.details);
 
-        h.setChoice("Compact & implement — compact the context and implement the plan");
+        h.setChoice("compact-implement");
         await h.agentSettled(dir);
 
         expect(h.compactCalls()).toBe(1);
@@ -259,11 +270,92 @@ describe("plan extension tools", () => {
         await h.executionEnd("write_plan", dir, written.details);
 
         h.setCompactFailure(new Error("boom"));
-        h.setChoice("Compact & implement — compact the context and implement the plan");
+        h.setChoice("compact-implement");
         await h.agentSettled(dir);
 
         expect(h.userMessages()).toEqual([]);
         expect(h.notifications()).toContainEqual({ message: "Compaction failed: boom", type: "error" });
+    });
+
+    test("non-TUI mode shows the plan options in a select dialog", async () => {
+        const h = setupHarness();
+        dir = await mkdtemp(join(tmpdir(), "plan-test-"));
+        h.setMode("rpc");
+        await h.togglePlan(dir);
+        const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
+        await h.executionEnd("write_plan", dir, written.details);
+
+        await h.agentSettled(dir);
+
+        expect(h.selectCalls()).toEqual([{
+            title: "Plan ready - what next?",
+            options: PLAN_OPTIONS.map(option => `${option.label} - ${option.description}`),
+        }]);
+    });
+
+    test("non-TUI Implement now exits plan mode and sends the implement message", async () => {
+        const h = setupHarness();
+        dir = await mkdtemp(join(tmpdir(), "plan-test-"));
+        h.setMode("rpc");
+        const before = h.getActiveTools();
+        await h.togglePlan(dir);
+        const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
+        await h.executionEnd("write_plan", dir, written.details);
+
+        h.setSelectAnswer(options => options[0]);
+        await h.agentSettled(dir);
+
+        expect(h.getActiveTools()).toEqual(before);
+        expect(h.userMessages()).toEqual([{ text: "Implement the plan now", deliverAs: undefined }]);
+    });
+
+    test("non-TUI Clear & implement sends the implement-fresh command", async () => {
+        const h = setupHarness();
+        dir = await mkdtemp(join(tmpdir(), "plan-test-"));
+        h.setMode("rpc");
+        await h.togglePlan(dir);
+        const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
+        await h.executionEnd("write_plan", dir, written.details);
+
+        h.setSelectAnswer(options => options[1]);
+        await h.agentSettled(dir);
+
+        expect(h.userMessages()).toEqual([{ text: `/plan-implement-fresh ${written.details.fullPath}`, deliverAs: undefined }]);
+    });
+
+    test("non-TUI Compact & implement compacts then sends the implement message", async () => {
+        const h = setupHarness();
+        dir = await mkdtemp(join(tmpdir(), "plan-test-"));
+        h.setMode("rpc");
+        await h.togglePlan(dir);
+        const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
+        await h.executionEnd("write_plan", dir, written.details);
+
+        h.setSelectAnswer(options => options[2]);
+        await h.agentSettled(dir);
+
+        expect(h.compactCalls()).toBe(1);
+        expect(h.userMessages()).toEqual([{ text: `Implement the plan in ${written.details.fullPath}`, deliverAs: undefined }]);
+    });
+
+    test("non-TUI Chat more and cancel both stay in plan mode", async () => {
+        dir = await mkdtemp(join(tmpdir(), "plan-test-"));
+        const answers: ((options: string[]) => string | undefined)[] = [options => options[3], () => undefined];
+        for (const answer of answers) {
+            const h = setupHarness();
+            h.setMode("rpc");
+            await h.togglePlan(dir);
+            const planTools = h.getActiveTools();
+            const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
+            await h.executionEnd("write_plan", dir, written.details);
+
+            h.setSelectAnswer(answer);
+            await h.agentSettled(dir);
+
+            expect(h.getActiveTools()).toEqual(planTools);
+            expect(h.userMessages()).toEqual([]);
+            expect(h.compactCalls()).toBe(0);
+        }
     });
 
     test("plan-implement-fresh without a path does nothing", async () => {
@@ -387,7 +479,7 @@ describe("plan extension tools", () => {
 
         // Enter selects the first option ("Implement now").
         comp.handleInput("\r");
-        expect(chosen!).toBe("Implement now — exit plan mode and continue working");
+        expect(chosen!).toBe("implement");
     });
 
     test("createPlanPrompt Esc behaves like Chat more (stays in plan mode)", () => {
@@ -402,7 +494,7 @@ describe("plan extension tools", () => {
         }) as unknown as { handleInput(data: string): void };
 
         comp.handleInput("\x1b");
-        expect(chosen!).toBe("Chat more — stay in plan mode and keep chatting");
+        expect(chosen!).toBe("chat");
     });
 
     test("createPlanPrompt scrolls a long plan with PgDn/PgUp", () => {
@@ -453,7 +545,7 @@ describe("plan extension tools", () => {
 
         // Enter still selects the first option after scrolling around.
         comp.handleInput("\r");
-        expect(chosen!).toBe("Implement now — exit plan mode and continue working");
+        expect(chosen!).toBe("implement");
     });
 
     test("createPlanPrompt scrolls a long plan with mouse wheel via handleMouse", () => {
