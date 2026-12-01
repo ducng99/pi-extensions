@@ -82,12 +82,20 @@ function setupHarness() {
     let nextChoice = "Chat more — stay in plan mode and keep chatting";
     const newSessionCalls: { parentSession?: string }[] = [];
     const replacementMessages: string[] = [];
+    const compactCalls: { failWith?: Error }[] = [];
+    const notifications: { message: string; type?: string }[] = [];
+    let compactFailure: Error | undefined;
     const ctx = (cwd: string, isIdle = true) => ({
         cwd,
         hasUI: true,
         mode: "tui",
         isIdle: () => isIdle,
         abort: () => {},
+        compact: (options: { onComplete?: (result: unknown) => void; onError?: (error: Error) => void }) => {
+            compactCalls.push({ failWith: compactFailure });
+            if (compactFailure) options.onError?.(compactFailure);
+            else options.onComplete?.({});
+        },
         sessionManager: { getEntries: () => [...entries], getSessionFile: () => "/sessions/parent.jsonl" },
         newSession: async (options: { parentSession?: string; withSession?: (ctx: unknown) => Promise<void> }) => {
             newSessionCalls.push({ parentSession: options.parentSession });
@@ -99,7 +107,9 @@ function setupHarness() {
             return { cancelled: false };
         },
         ui: {
-            notify: () => {},
+            notify: (message: string, type?: string) => {
+                notifications.push({ message, type });
+            },
             setStatus: () => {},
             theme: fakeTheme,
             custom: async (factory: (tui: unknown, theme: unknown, kb: unknown, done: (value: unknown) => void) => { render(w: number): string[] }) => {
@@ -133,6 +143,11 @@ function setupHarness() {
             listeners.get("tool_result")!({ toolName, details, isError: false }, ctx(cwd)),
         agentSettled: (cwd: string) => listeners.get("agent_settled")!({ type: "agent_settled" }, ctx(cwd)),
         selectCount: () => uiCalls.prompts,
+        compactCalls: () => compactCalls.length,
+        notifications: () => [...notifications],
+        setCompactFailure: (error: Error | undefined) => {
+            compactFailure = error;
+        },
         setChoice: (choice: string) => {
             nextChoice = choice;
         },
@@ -219,6 +234,36 @@ describe("plan extension tools", () => {
         await h.runCommand("plan-implement-fresh", planPath, dir);
         expect(h.newSessionCalls()).toEqual([{ parentSession: "/sessions/parent.jsonl" }]);
         expect(h.replacementMessages()).toEqual([`Implement the plan in ${planPath}`]);
+    });
+
+    test("Compact & implement compacts the session then sends the implement message", async () => {
+        const h = setupHarness();
+        dir = await mkdtemp(join(tmpdir(), "plan-test-"));
+        await h.togglePlan(dir);
+        const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
+        await h.executionEnd("write_plan", dir, written.details);
+
+        h.setChoice("Compact & implement — compact the context and implement the plan");
+        await h.agentSettled(dir);
+
+        expect(h.compactCalls()).toBe(1);
+        expect(h.userMessages()).toEqual([{ text: `Implement the plan in ${written.details.fullPath}`, deliverAs: undefined }]);
+        expect(h.newSessionCalls()).toEqual([]);
+    });
+
+    test("Compact & implement does not send the implement message when compaction fails", async () => {
+        const h = setupHarness();
+        dir = await mkdtemp(join(tmpdir(), "plan-test-"));
+        await h.togglePlan(dir);
+        const written = await h.executeTool("write_plan", { filename: "plan", content: "one two three" }, dir);
+        await h.executionEnd("write_plan", dir, written.details);
+
+        h.setCompactFailure(new Error("boom"));
+        h.setChoice("Compact & implement — compact the context and implement the plan");
+        await h.agentSettled(dir);
+
+        expect(h.userMessages()).toEqual([]);
+        expect(h.notifications()).toContainEqual({ message: "Compaction failed: boom", type: "error" });
     });
 
     test("plan-implement-fresh without a path does nothing", async () => {
@@ -362,8 +407,8 @@ describe("plan extension tools", () => {
 
     test("createPlanPrompt scrolls a long plan with PgDn/PgUp", () => {
         const tui = { requestRender: () => {}, terminal: { rows: 40 } };
-        // 40 lines of content vs a 28-line viewport at 40 terminal rows
-        // (rows - 12 chrome lines); 12 lines stay hidden either side.
+        // 40 lines of content vs a 27-line viewport at 40 terminal rows
+        // (rows - 13 chrome lines); 13 lines stay hidden either side.
         const longContent = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
         let chosen: string | null = null;
         const comp = createPlanPrompt("long.md", longContent, {
@@ -377,14 +422,14 @@ describe("plan extension tools", () => {
         // Initial render: top of the plan, "... ↓ N more" indicator, no "↑".
         let lines = comp.render(80).join("\n");
         expect(lines).toContain("line 0");
-        expect(lines).toContain("... ↓ 12 more");
+        expect(lines).toContain("... ↓ 13 more");
         expect(lines).not.toContain("... ↑ ");
         expect(lines).toContain("Plan ready — what next?");
 
         // PgDn scrolls into the plan: an "↑" indicator appears now.
         comp.handleInput("\x1b[6~"); // pageDown
         lines = comp.render(80).join("\n");
-        expect(lines).toContain("... ↑ 12 more");
+        expect(lines).toContain("... ↑ 13 more");
         expect(lines).not.toContain("line 0");
 
         // Ctrl+U scrolls back up (works even in fullscreen mode, where PgUp is
@@ -397,7 +442,7 @@ describe("plan extension tools", () => {
         // Ctrl+D scrolls down again.
         comp.handleInput("\x04"); // ctrl+d
         lines = comp.render(80).join("\n");
-        expect(lines).toContain("... ↑ 12 more");
+        expect(lines).toContain("... ↑ 13 more");
         expect(lines).not.toContain("line 0");
 
         // Home jumps back to the top.
@@ -426,7 +471,7 @@ describe("plan extension tools", () => {
         // Initial render: top of the plan.
         let lines = comp.render(80).join("\n");
         expect(lines).toContain("line 0");
-        expect(lines).toContain("... ↓ 12 more");
+        expect(lines).toContain("... ↓ 13 more");
 
         // Fullscreen mode dispatches normalized wheel events via handleMouse.
         // Wheel down scrolls the plan and is claimed so the chat transcript
@@ -435,7 +480,7 @@ describe("plan extension tools", () => {
         lines = comp.render(80).join("\n");
         expect(lines).not.toContain("line 0");
         expect(lines).toContain("... ↑ 3 more");
-        expect(lines).toContain("... ↓ 9 more");
+        expect(lines).toContain("... ↓ 10 more");
 
         // Wheel up scrolls back.
         comp.handleMouse({ type: "wheel", wheelDelta: -3 });
@@ -468,15 +513,15 @@ describe("plan extension tools", () => {
         }) as unknown as { render(w: number): string[] };
 
         const lines = comp.render(100).join("\n");
-        // Viewport = rows - chrome(12) = 28 region lines; the bottom "more"
-        // indicator takes one slot, so content 0-26 shows, filling the screen.
+        // Viewport = rows - chrome(13) = 27 region lines; the bottom "more"
+        // indicator takes one slot, so content 0-25 shows, filling the screen.
         expect(lines).toContain("line 0");
-        expect(lines).toContain("line 26");
-        expect(lines).not.toContain("line 27");
+        expect(lines).toContain("line 25");
+        expect(lines).not.toContain("line 26");
         // pi-style border lines around the select list.
         const borderLine = "─".repeat(100);
         expect(lines).toContain(borderLine);
-        expect(lines).toContain("... ↓ 12 more");
+        expect(lines).toContain("... ↓ 13 more");
         expect(lines).toContain("Plan ready — what next?");
         expect(lines).toContain("Implement now");
     });

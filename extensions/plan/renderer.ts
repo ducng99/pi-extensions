@@ -53,9 +53,9 @@ function buildMarkdownTheme(theme: Theme) {
 }
 
 /** Fixed lines around the scrollable plan region. */
-// header, spacer, blank after the plan, title, spacer, border, 3 options,
+// header, spacer, blank after the plan, title, spacer, border, 4 options,
 // border, spacer, help
-const CHROME_LINES = 12;
+const CHROME_LINES = 13;
 
 const PLAN_OPTIONS: SelectItem[] = [
     {
@@ -67,6 +67,11 @@ const PLAN_OPTIONS: SelectItem[] = [
         value: "Clear & implement — start a new session and implement the plan",
         label: "Clear & implement",
         description: "Start a new session and implement the plan",
+    },
+    {
+        value: "Compact & implement — compact the context and implement the plan",
+        label: "Compact & implement",
+        description: "Compact the current session, then implement the plan",
     },
     {
         value: "Chat more — stay in plan mode and keep chatting",

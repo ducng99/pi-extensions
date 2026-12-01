@@ -201,6 +201,7 @@ export default function planExtension(pi: ExtensionAPI) {
         const options = [
             "Implement now — exit plan mode and continue working",
             "Clear & implement — start a new session and implement the plan",
+            "Compact & implement — compact the context and implement the plan",
             "Chat more — stay in plan mode and keep chatting",
         ];
 
@@ -234,6 +235,17 @@ export default function planExtension(pi: ExtensionAPI) {
         }
         else if (choice?.startsWith("Clear & implement")) {
             pi.sendUserMessage(`/${IMPLEMENT_FRESH_COMMAND} ${plan.fullPath}`, { expandPromptTemplates: true });
+        }
+        else if (choice?.startsWith("Compact & implement")) {
+            deactivatePlanMode(ctx);
+            ctx.compact({
+                onComplete: () => {
+                    pi.sendUserMessage(`Implement the plan in ${plan.fullPath}`);
+                },
+                onError: (error) => {
+                    ctx.ui.notify(`Compaction failed: ${error.message}`, "error");
+                },
+            });
         }
         // "Chat more": close the prompt, stay in plan mode, keep chatting.
     });
