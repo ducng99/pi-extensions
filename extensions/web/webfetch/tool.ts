@@ -5,8 +5,9 @@
  * Content sanitization and HTML→markdown conversion are handled by Firecrawl.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, truncateHead } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { writeFileSync } from "fs";
 
 import { WebContentCache } from "../../shared/web-content-cache/index";
 import { FirecrawlError, scrapeUrl } from "./firecrawl";
@@ -75,7 +76,7 @@ Usage notes:
                 const apiKey = process.env.TOM_FIRECRAWL_API_KEY;
                 if (!apiKey) {
                     return {
-                        content: [{ type: "text" as const, text: "webfetch requires the TOM_FIRECRAWL_API_KEY environment variable." }],
+                        content: [{ type: "text", text: "webfetch requires the TOM_FIRECRAWL_API_KEY environment variable." }],
                         details: { url: params.url, ok: false, cached: false },
                         isError: true,
                     };
@@ -107,7 +108,7 @@ Usage notes:
                     return {
                         content: [
                             {
-                                type: "text" as const,
+                                type: "text",
                                 text: aborted
                                     ? `webfetch aborted (timeout after ${timeoutMs}ms or canceled): ${params.url}`
                                     : `Failed to fetch ${params.url}: ${message}`,
@@ -123,8 +124,16 @@ Usage notes:
                 }
             }
 
+            const truncateResult = truncateHead(text);
+            if (truncateResult.truncated) {
+                const filePath = "/tmp/pi-webfetch-" + crypto.randomUUID() + ".txt";
+                writeFileSync(filePath, text);
+                text = truncateResult.content.trimEnd();
+                text += `\n\n[Content too long. See \`${filePath}\` for full content]`;
+            }
+
             return {
-                content: [{ type: "text" as const, text }],
+                content: [{ type: "text", text }],
                 details: {
                     url: finalUrl,
                     title,
