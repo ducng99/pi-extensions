@@ -1,5 +1,5 @@
 import type { ClassifierApi, ClassifierChoiceAnswer, ClassifierModel, ClassifierResult, JsonValue } from "@earendil-works/pi-ai";
-import { type ModelRegistry, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { type ModelRegistry, type SessionEntry, truncateHead } from "@earendil-works/pi-coding-agent";
 
 import type { PermissionDecision } from "../permission-check";
 import type { ParsedPermissions } from "../permission-parsing";
@@ -12,7 +12,7 @@ import { ClassifierError, type ClassifierLabel } from "./types";
 
 const PROVIDER = "aimachine";
 const MODEL_NAME = "oc/jev-1.13-free";
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 30_000;
 const CONFIDENCE_THRESHOLD = 0.7;
 
 const RULES = `
@@ -92,9 +92,8 @@ function buildIntentMessage(files: ContextFile[]): string | null {
 // Transcript Building
 // ============================================================================
 
-type ContentBlock
-    = | { type: "text"; text: string }
-        | { type: "toolCall"; name: string; arguments: Record<string, unknown> };
+type ContentBlock = | { type: "text"; text: string }
+    | { type: "toolCall"; name: string; arguments: Record<string, unknown> };
 
 interface LikeMessage {
     role: string;
@@ -183,7 +182,7 @@ export function buildTranscriptLines(entries: SessionEntry[] | undefined): Array
                 if (block?.type !== "toolCall") continue;
                 const { name, arguments: args } = block;
                 if (typeof name !== "string" || !args || name == "codemode") continue;
-                lines.push({ [name]: toolDetail(name, args) });
+                lines.push({ [name]: truncateHead(toolDetail(name, args), { maxBytes: 1000 }).content });
             }
         }
         // Tool-result messages and assistant prose are deliberately skipped.
