@@ -1,7 +1,7 @@
 import { isOutOfBoundsPath, resolveArgPath } from "./paths";
 
 /** Tools that operate on file paths */
-export const FILE_PATH_TOOLS = new Set(["edit", "write", "patch", "read"]);
+export const FILE_PATH_TOOLS = new Set(["edit", "write", "read"]);
 
 /**
  * Resolve the file path a tool call is accessing when it lies outside cwd and

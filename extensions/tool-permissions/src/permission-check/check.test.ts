@@ -97,7 +97,7 @@ describe("checkPermission: sensitive .pi/.claude paths", () => {
     });
 
     test("allows write on a plans file with allow rule", async () => {
-        // write shares the "edit" rule category with edit/patch
+        // write shares the "edit" rule category with edit
         const perms = makePerms({ allow: [{ category: "edit", pattern: "*" }] });
         const result = await checkPermission("write", { path: ".claude/plans/my-feature.md" }, perms, cwd);
         expect(result.decision).toBe("allow");

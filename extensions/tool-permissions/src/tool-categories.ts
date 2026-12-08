@@ -5,7 +5,6 @@
 export const TOOL_CATEGORY: Record<string, string> = {
     edit: "edit",
     write: "edit",
-    patch: "edit",
     bash: "bash",
     powershell: "bash",
     read: "read",

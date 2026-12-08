@@ -13,7 +13,6 @@ export function buildArgString(toolName: string, input: Record<string, unknown>)
     switch (toolName) {
         case "edit":
         case "write":
-        case "patch":
         case "read": {
             const fp = input.path;
             return typeof fp === "string" ? fp : "";

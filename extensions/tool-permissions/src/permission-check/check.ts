@@ -14,7 +14,7 @@ import { SHELL_SPECS } from "./shell-spec";
 import type { PermissionDecision, PermissionMode, SessionContextProvider, SessionEntriesProvider } from "./types";
 
 /**
- * Match a file-path rule pattern (read/edit/glob/patch categories) against a
+ * Match a file-path rule pattern (read/edit/glob categories) against a
  * tool call's path argument.
  *
  * Mirrors Claude Code semantics so rules written for Claude settings work:
@@ -50,7 +50,7 @@ function filePathRuleMatches(pattern: string, argString: string, cwd: string): b
  * URLs, agent names, ...).
  */
 function isFilePathRuleCategory(category: string): boolean {
-    return category === "read" || category === "edit" || category === "glob" || category === "patch";
+    return category === "read" || category === "edit" || category === "glob";
 }
 
 export async function checkPermission(
