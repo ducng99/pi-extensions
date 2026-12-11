@@ -47,13 +47,14 @@ export function renderResult(
         if (!q) return "";
         const icon = theme.fg("success", "✓");
         const header = theme.bold(theme.fg("accent", q.header));
+        const parts = a.selectedLabels.map(l => theme.fg("text", l));
         if (a.customText) {
-            return `${icon} ${header}: ${theme.fg("text", `"${a.customText}"`)}`;
+            parts.push(theme.fg("text", `"${a.customText}"`));
         }
-        if (a.selectedLabels.length === 0) {
+        if (parts.length === 0) {
             return `${icon} ${header}: ${theme.fg("muted", "(no answer)")}`;
         }
-        const labels = a.selectedLabels.map(l => theme.fg("text", l)).join(", ");
+        const labels = parts.join(", ");
         return `${icon} ${header}: ${labels}`;
     });
     return new Text(lines.join("\n"), 0, 0);

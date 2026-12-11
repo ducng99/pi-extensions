@@ -61,12 +61,12 @@ export function createQuestionsComponent(
     { tui, theme, done }: QuestionsComponentCallbacks,
 ) {
     const totalTabs = questions.length + 1; // questions + Submit
-    const OTHER_INDEX = -1; // Special index for "Other" option
 
     // ── State ──────────────────────────────────────────────────
     let currentTab = 0;
     let cursorIndex = 0;
     let cachedLines: string[] | undefined;
+    let cachedWidth = 0;
     const selections: Set<number>[] = questions.map(() => new Set());
     const customTexts: Map<number, string> = new Map(); // questionIndex -> custom text
     let inputMode = false;
@@ -79,16 +79,47 @@ export function createQuestionsComponent(
         tui.requestRender();
     }
 
-    function clampCursor() {
-        const q = questions[currentTab];
-        if (!q) return;
-        // +1 for the "Other" option
-        cursorIndex = Math.min(cursorIndex, q.answers.length);
-        cursorIndex = Math.max(0, cursorIndex);
+    function isAnswered(i: number): boolean {
+        return selections[i]!.size > 0 || customTexts.has(i);
     }
 
     function allAnswered(): boolean {
-        return questions.every((_, i) => selections[i]!.size > 0 || customTexts.has(i));
+        return questions.every((_, i) => isAnswered(i));
+    }
+
+    function answerSummary(i: number): string {
+        const q = questions[i]!;
+        const parts = Array.from(selections[i]!)
+            .sort((a, b) => a - b)
+            .map(idx => q.answers[idx]?.label ?? "");
+        const custom = customTexts.get(i);
+        if (custom !== undefined) {
+            parts.push(`"${custom}"`);
+        }
+        return parts.join(", ");
+    }
+
+    function switchTab(delta: number) {
+        currentTab = (currentTab + delta + totalTabs) % totalTabs;
+        cursorIndex = 0;
+        refresh();
+    }
+
+    function commitInput(): boolean {
+        const value = otherInput?.getValue().trim() ?? "";
+        const hasValue = value.length > 0;
+        if (hasValue) {
+            customTexts.set(currentTab, value);
+            if (!questions[currentTab]?.multipleChoice) {
+                selections[currentTab]!.clear();
+            }
+        }
+        else {
+            customTexts.delete(currentTab);
+        }
+        inputMode = false;
+        otherInput = null;
+        return hasValue;
     }
 
     function enterInputMode(tabIndex: number) {
@@ -103,12 +134,12 @@ export function createQuestionsComponent(
     function buildResult(cancelled: boolean): AskQuestionsResult {
         const answers: QuestionResult[] = questions.map((q, i) => {
             const sel = Array.from(selections[i]!).sort((a, b) => a - b);
-            const hasCustom = customTexts.has(i);
+            const dropSelections = customTexts.has(i) && !q.multipleChoice;
             return {
                 questionIndex: i,
                 header: q.header,
-                selectedIndices: hasCustom ? [] : sel,
-                selectedLabels: hasCustom ? [] : sel.map(idx => q.answers[idx]?.label ?? ""),
+                selectedIndices: dropSelections ? [] : sel,
+                selectedLabels: dropSelections ? [] : sel.map(idx => q.answers[idx]?.label ?? ""),
                 customText: customTexts.get(i),
             };
         });
@@ -123,10 +154,10 @@ export function createQuestionsComponent(
 
         for (let i = 0; i < questions.length; i++) {
             const isActive = i === currentTab;
-            const isAnswered = selections[i]!.size > 0;
+            const answered = isAnswered(i);
             const hdr = questions[i]!.header;
-            const indicator = isAnswered ? "●" : "○";
-            const color = isAnswered ? "success" : "muted";
+            const indicator = answered ? "●" : "○";
+            const color = answered ? "success" : "muted";
             const text = ` ${indicator} ${hdr} `;
             const styled = isActive
                 ? theme.bg("selectedBg", theme.fg("text", text))
@@ -157,22 +188,12 @@ export function createQuestionsComponent(
 
         for (let i = 0; i < questions.length; i++) {
             const q = questions[i]!;
-            const sel = selections[i]!;
-            const hasCustom = customTexts.has(i);
-            const answered = sel.size > 0 || hasCustom;
+            const answered = isAnswered(i);
             const icon = answered ? theme.fg("success", "✓") : theme.fg("warning", "○");
             addWrappedWithPrefix(lines, ` ${icon} `, theme.fg("text", theme.bold(q.header)), w);
 
-            if (hasCustom) {
-                const customVal = customTexts.get(i) || "";
-                addWrappedWithPrefix(lines, "   ", theme.fg("muted", `"${customVal}"`), w);
-            }
-            else if (answered) {
-                const labels = Array.from(sel)
-                    .sort((a, b) => a - b)
-                    .map(idx => q.answers[idx]?.label)
-                    .join(", ");
-                addWrappedWithPrefix(lines, "   ", theme.fg("muted", labels), w);
+            if (answered) {
+                addWrappedWithPrefix(lines, "   ", theme.fg("muted", answerSummary(i)), w);
             }
             else {
                 addWrappedWithPrefix(lines, "   ", theme.fg("warning", "Not answered"), w);
@@ -185,7 +206,7 @@ export function createQuestionsComponent(
         }
         else {
             const missing = questions
-                .filter((_, i) => selections[i]!.size === 0)
+                .filter((_, i) => !isAnswered(i))
                 .map(q => q.header)
                 .join(", ");
             addWrappedWithPrefix(lines, " ", theme.fg("warning", `Unanswered: ${missing}`), w);
@@ -234,7 +255,7 @@ export function createQuestionsComponent(
 
         // "Other" option
         const otherIndex = q.answers.length;
-        const isOtherActive = cursorIndex === otherIndex || cursorIndex === OTHER_INDEX;
+        const isOtherActive = cursorIndex === otherIndex;
         const isOtherSelected = hasCustom;
 
         let otherIndicator: string;
@@ -250,7 +271,7 @@ export function createQuestionsComponent(
 
         // Inline input for "Other" option
         if (inputMode && isOtherActive && otherInput) {
-            const inputLines = otherInput.render(w - otherLabel.length - 5);
+            const inputLines = otherInput.render(Math.max(1, w - otherLabel.length - 7));
             const inputText = inputLines[0] || "";
             addWrappedWithPrefix(lines, ` ${otherCursor}${otherIndicator} `, theme.fg("accent", `${otherLabel}: ${inputText}`), w);
         }
@@ -268,7 +289,7 @@ export function createQuestionsComponent(
     // ── Full render ────────────────────────────────────────────
 
     function render(width: number): string[] {
-        if (cachedLines) return cachedLines;
+        if (cachedLines && cachedWidth === width) return cachedLines;
 
         const lines: string[] = [];
         const w = Math.max(1, width);
@@ -311,6 +332,7 @@ export function createQuestionsComponent(
         lines.push(theme.fg("accent", "─".repeat(w)));
 
         cachedLines = lines;
+        cachedWidth = width;
         return lines;
     }
 
@@ -322,43 +344,23 @@ export function createQuestionsComponent(
         // Input mode for "Other" text entry
         if (inputMode && otherInput) {
             if (matchesKey(data, Key.enter)) {
-                const value = otherInput.getValue().trim();
-                if (value.length > 0) {
-                    // Confirm custom text
-                    customTexts.set(currentTab, value);
-                    selections[currentTab]!.delete(OTHER_INDEX);
-                    // Single single-choice question: submit immediately,
-                    // skipping the Submit confirm stage
-                    if (questions.length === 1 && !questions[currentTab]?.multipleChoice) {
-                        inputMode = false;
-                        otherInput = null;
-                        done(buildResult(false));
-                        return;
-                    }
+                const hasValue = commitInput();
+                if (!hasValue) {
+                    refresh();
+                    return;
                 }
-                inputMode = false;
-                otherInput = null;
-                // Move to next tab
-                if (currentTab < questions.length - 1) {
-                    currentTab++;
+                // Single single-choice question: submit immediately,
+                // skipping the Submit confirm stage
+                if (questions.length === 1 && !questions[currentTab]?.multipleChoice) {
+                    done(buildResult(false));
+                    return;
                 }
-                else {
-                    currentTab = questions.length; // Submit tab
-                }
+                currentTab++;
                 cursorIndex = 0;
-                clampCursor();
                 refresh();
                 return;
             }
             if (matchesKey(data, Key.escape)) {
-                // Cancel input mode - restore original value if editing
-                const original = customTexts.get(currentTab);
-                if (original) {
-                    otherInput.setValue(original);
-                }
-                else {
-                    otherInput.setValue("");
-                }
                 inputMode = false;
                 otherInput = null;
                 refresh();
@@ -366,50 +368,20 @@ export function createQuestionsComponent(
             }
             // Up/Down: exit input mode and navigate options
             if (matchesKey(data, Key.up)) {
-                const value = otherInput.getValue().trim();
-                if (value.length > 0) {
-                    customTexts.set(currentTab, value);
-                }
-                else {
-                    customTexts.delete(currentTab);
-                }
-                inputMode = false;
-                otherInput = null;
+                commitInput();
                 cursorIndex = Math.max(0, otherIndex - 1);
                 refresh();
                 return;
             }
             if (matchesKey(data, Key.down)) {
-                const value = otherInput.getValue().trim();
-                if (value.length > 0) {
-                    customTexts.set(currentTab, value);
-                }
-                inputMode = false;
-                otherInput = null;
+                commitInput();
                 refresh();
                 return;
             }
-            // Tab navigation while typing - confirm input if any, then navigate
+            // Tab navigation while typing - confirm input, then navigate
             if (matchesKey(data, Key.tab) || matchesKey(data, Key.shift("tab"))) {
-                const value = otherInput.getValue().trim();
-                if (value.length > 0) {
-                    customTexts.set(currentTab, value);
-                }
-                inputMode = false;
-                otherInput = null;
-                if (matchesKey(data, Key.tab)) {
-                    currentTab = (currentTab + 1) % totalTabs;
-                }
-                else {
-                    currentTab = (currentTab - 1 + totalTabs) % totalTabs;
-                }
-                cursorIndex = 0;
-                clampCursor();
-                const newOtherIndex = questions[currentTab]?.answers.length ?? 0;
-                if (currentTab < questions.length && cursorIndex === newOtherIndex) {
-                    enterInputMode(currentTab);
-                }
-                refresh();
+                commitInput();
+                switchTab(matchesKey(data, Key.tab) ? 1 : -1);
                 return;
             }
             // Delegate all other input to the Input component
@@ -429,17 +401,11 @@ export function createQuestionsComponent(
                 return;
             }
             if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) {
-                currentTab = 0;
-                cursorIndex = 0;
-                clampCursor();
-                refresh();
+                switchTab(1);
                 return;
             }
             if (matchesKey(data, Key.shift("tab")) || matchesKey(data, Key.left)) {
-                currentTab = questions.length - 1;
-                cursorIndex = 0;
-                clampCursor();
-                refresh();
+                switchTab(-1);
                 return;
             }
             return;
@@ -450,74 +416,23 @@ export function createQuestionsComponent(
 
         // Tab navigation
         if (matchesKey(data, Key.tab) || matchesKey(data, Key.right)) {
-            if (inputMode) {
-                const value = otherInput?.getValue().trim() || "";
-                if (value.length > 0) {
-                    customTexts.set(currentTab, value);
-                }
-                else if (!customTexts.has(currentTab)) {
-                    // No value and no saved value, just exit input mode
-                }
-                inputMode = false;
-                otherInput = null;
-            }
-            currentTab = (currentTab + 1) % totalTabs;
-            cursorIndex = 0;
-            clampCursor();
-            const newOtherIndex = questions[currentTab]?.answers.length ?? 0;
-            if (currentTab < questions.length && cursorIndex === newOtherIndex && !inputMode) {
-                enterInputMode(currentTab);
-            }
-            refresh();
+            switchTab(1);
             return;
         }
         if (matchesKey(data, Key.shift("tab")) || matchesKey(data, Key.left)) {
-            if (inputMode) {
-                const value = otherInput?.getValue().trim() || "";
-                if (value.length > 0) {
-                    customTexts.set(currentTab, value);
-                }
-                inputMode = false;
-                otherInput = null;
-            }
-            currentTab = (currentTab - 1 + totalTabs) % totalTabs;
-            cursorIndex = 0;
-            clampCursor();
-            const newOtherIndex = questions[currentTab]?.answers.length ?? 0;
-            if (currentTab < questions.length && cursorIndex === newOtherIndex && !inputMode) {
-                enterInputMode(currentTab);
-            }
-            refresh();
+            switchTab(-1);
             return;
         }
 
         // Cursor navigation
         if (matchesKey(data, Key.up)) {
-            const wasOnOther = cursorIndex === otherIndex;
             cursorIndex = Math.max(0, cursorIndex - 1);
-            if (wasOnOther && inputMode) {
-                const value = otherInput?.getValue().trim() || "";
-                if (value.length > 0) {
-                    customTexts.set(currentTab, value);
-                }
-                inputMode = false;
-                otherInput = null;
-            }
             refresh();
             return;
         }
         if (matchesKey(data, Key.down)) {
-            const wasOnOther = cursorIndex === otherIndex;
             cursorIndex = Math.min(otherIndex, cursorIndex + 1);
-            if (wasOnOther && inputMode) {
-                const value = otherInput?.getValue().trim() || "";
-                if (value.length > 0) {
-                    customTexts.set(currentTab, value);
-                }
-                inputMode = false;
-                otherInput = null;
-            }
-            if (cursorIndex === otherIndex && !inputMode) {
+            if (cursorIndex === otherIndex) {
                 enterInputMode(currentTab);
             }
             refresh();
@@ -529,20 +444,11 @@ export function createQuestionsComponent(
             const sel = selections[currentTab]!;
 
             // Handle "Other" option
-            if (cursorIndex === otherIndex || cursorIndex === OTHER_INDEX) {
-                if (q.multipleChoice) {
-                    // Toggle custom text
-                    if (customTexts.has(currentTab)) {
-                        customTexts.delete(currentTab);
-                        inputMode = false;
-                        otherInput = null;
-                    }
-                    else {
-                        enterInputMode(currentTab);
-                    }
+            if (cursorIndex === otherIndex) {
+                if (q.multipleChoice && customTexts.has(currentTab)) {
+                    customTexts.delete(currentTab);
                 }
                 else {
-                    sel.clear();
                     enterInputMode(currentTab);
                 }
                 refresh();
@@ -573,14 +479,8 @@ export function createQuestionsComponent(
                         done(buildResult(false));
                         return;
                     }
-                    if (currentTab < questions.length - 1) {
-                        currentTab++;
-                    }
-                    else {
-                        currentTab = questions.length; // Submit tab
-                    }
+                    currentTab++;
                     cursorIndex = 0;
-                    clampCursor();
                 }
             }
             refresh();

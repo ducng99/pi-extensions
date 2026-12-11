@@ -83,13 +83,14 @@ Usage notes:
 
             const answerLines = result.answers.map((a) => {
                 const q = questions[a.questionIndex]!;
+                const parts = [...a.selectedLabels];
                 if (a.customText) {
-                    return `${q.header}: "${a.customText}"`;
+                    parts.push(`"${a.customText}"`);
                 }
-                if (a.selectedLabels.length === 0) {
+                if (parts.length === 0) {
                     return `${q.header}: (no answer)`;
                 }
-                return `${q.header}: ${a.selectedLabels.join(", ")}`;
+                return `${q.header}: ${parts.join(", ")}`;
             });
 
             return {
