@@ -32,6 +32,8 @@ import {
     createWriteTool,
 } from "@earendil-works/pi-coding-agent";
 
+import { createRemoteAutocompleteProvider } from "./autocomplete";
+import { getRemoteArgumentCompletions } from "./hosts";
 import {
     createRemoteBashOperations,
     createRemoteEditOperations,
@@ -270,6 +272,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     pi.on("session_start", (_, ctx) => {
+        ctx.ui.addAutocompleteProvider(createRemoteAutocompleteProvider);
         restoreRemoteFromSession(ctx);
     });
 
@@ -296,6 +299,7 @@ export default function (pi: ExtensionAPI) {
     });
 
     pi.registerCommand("remote", {
+        getArgumentCompletions: prefix => getRemoteArgumentCompletions(prefix),
         description: "Run all filesystem tools on a remote machine over SSH (/remote connect <target> [path] | stop | status)",
         handler: async (args, ctx) => {
             const parsed = parseRemoteArgs(args);
