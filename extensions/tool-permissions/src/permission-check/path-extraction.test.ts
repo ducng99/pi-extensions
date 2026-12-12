@@ -162,6 +162,35 @@ describe("checkPermission: regex patterns that look like paths (grep/rg/sed/awk)
     });
 });
 
+describe("checkPermission: regex patterns that look like paths (find)", () => {
+    const cwd = "/home/user/project";
+    const allowFind = makePerms({ allow: [{ category: "bash", pattern: "find *" }] });
+
+    test("find -name pattern starting with / is not treated as a path", async () => {
+        const result = await checkPermission("bash", { command: "find . -name '/etc/passwd'" }, allowFind, cwd);
+        expect(result.outOfBoundsPath).toBeUndefined();
+        expect(result.decision).toBe("allow");
+    });
+
+    test("find -path pattern is not treated as a path", async () => {
+        const result = await checkPermission("bash", { command: "find . -path '/etc/*'" }, allowFind, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("find -iname and -regex patterns are skipped", async () => {
+        expect((await checkPermission("bash", { command: "find . -type f -iname '/tmp/*.ts'" }, allowFind, cwd)).outOfBoundsPath).toBeUndefined();
+        expect((await checkPermission("bash", { command: "find . -regex '/etc/.*'" }, allowFind, cwd)).outOfBoundsPath).toBeUndefined();
+    });
+
+    test("find real path operands are still bounds-checked", async () => {
+        const startPath = await checkPermission("bash", { command: "find /etc -name x" }, allowFind, cwd);
+        expect(startPath.outOfBoundsPath).toContain("etc");
+
+        const newer = await checkPermission("bash", { command: "find . -newer /etc/passwd" }, allowFind, cwd);
+        expect(newer.outOfBoundsPath).toContain("passwd");
+    });
+});
+
 describe("checkPermission: redirection targets", () => {
     const cwd = "/home/user/project";
 

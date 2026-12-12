@@ -51,6 +51,34 @@ function extractPathValue(token: string): string | null {
 const PATTERN_POSITION_COMMANDS = new Set(["grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "mawk", "nawk"]);
 
 /**
+ * `find` predicates whose value is a wildcard/regex pattern rather than a
+ * filesystem path (`find . -name '/etc/passwd'`), so the value must not be
+ * bounds-checked. Predicates that take a real path (`-newer`, `-samefile`,
+ * `-fprint`, ...) are deliberately absent.
+ */
+const FIND_PATTERN_PREDICATES = new Set([
+    "-name",
+    "-iname",
+    "-path",
+    "-ipath",
+    "-wholename",
+    "-iwholename",
+    "-lname",
+    "-ilname",
+    "-regex",
+    "-iregex",
+]);
+
+/**
+ * Command name normalized for the pattern/extraction tables: lowercased and
+ * without a Windows `.exe` suffix, so `rg.exe` matches `rg` and the same tools
+ * are recognized from either shell.
+ */
+function normalizeCommandName(name: string): string {
+    return name.toLowerCase().replace(/\.exe$/, "");
+}
+
+/**
  * awk and its common variants — all share the same option/argument layout
  * (first positional is the program, `-f`/`-e` supply it, `-F`/`-v` take
  * non-path values).
@@ -170,15 +198,242 @@ function classifyPatternOption(command: string, token: string): PatternOptionKin
 }
 
 /**
- * Extract file-path arguments from a single command's args, skipping regex
- * patterns, sed scripts, and awk programs for pattern-based commands
- * (grep/rg/sed/awk) so that a pattern such as `/etc/passwd` is not mistaken
- * for an absolute path.
+ * PowerShell cmdlets whose first positional argument is a regex pattern
+ * (`Select-String '/etc/passwd' file.txt`), so it must not be treated as a
+ * path.
  */
-export function extractPathArgs(args: string[]): string[] {
-    if (args.length === 0) return [];
+const POWERSHELL_PATTERN_POSITION_COMMANDS = new Set(["select-string"]);
 
-    const command = args[0]!;
+/** PowerShell aliases mapped to their canonical (lowercased) cmdlet name. */
+const POWERSHELL_COMMAND_ALIASES: Record<string, string> = {
+    sls: "select-string",
+    gci: "get-childitem",
+    ls: "get-childitem",
+    dir: "get-childitem",
+    gc: "get-content",
+    cat: "get-content",
+    type: "get-content",
+};
+
+/**
+ * PowerShell parameters whose value is never a filesystem path: wildcard
+ * filters, regex/wildcard comparison operands, content values, encodings and
+ * delimiters. These exist on many cmdlets, so the list is not keyed by cmdlet -
+ * `Copy-Item -Include '/tmp/*'` and `Where-Object -Match '/tmp'` are skipped
+ * just like `Get-ChildItem -Filter`. Parameters that do point at a filesystem
+ * path (`-Path`, `-LiteralPath`, `-Destination`, `-Name`, ...) are absent.
+ */
+const POWERSHELL_NON_PATH_PARAMS = new Set([
+    "-include",
+    "-exclude",
+    "-filter",
+    "-pattern",
+    "-match",
+    "-notmatch",
+    "-like",
+    "-notlike",
+    "-contains",
+    "-notcontains",
+    "-in",
+    "-notin",
+    "-is",
+    "-isnot",
+    "-eq",
+    "-ne",
+    "-gt",
+    "-ge",
+    "-lt",
+    "-le",
+    "-ceq",
+    "-cne",
+    "-cgt",
+    "-cge",
+    "-clt",
+    "-cle",
+    "-ieq",
+    "-ine",
+    "-igt",
+    "-ige",
+    "-ilt",
+    "-ile",
+    "-replace",
+    "-split",
+    "-join",
+    "-value",
+    "-encoding",
+    "-delimiter",
+    "-context",
+]);
+
+/**
+ * PowerShell parameters that fill the positional pattern slot of a
+ * pattern-based cmdlet (only meaningful for the cmdlets listed in
+ * {@link POWERSHELL_PATTERN_POSITION_COMMANDS}).
+ */
+const POWERSHELL_PATTERN_PARAMS = new Set(["-pattern"]);
+
+/**
+ * PowerShell parameters that take a filesystem path. They are only consulted to
+ * resolve unique parameter prefixes: `-Pa` could be `-Path` or `-Pattern`, so
+ * such a token is treated as an ordinary parameter and its value stays
+ * bounds-checked.
+ */
+const POWERSHELL_PATH_PARAMS = new Set([
+    "-path",
+    "-literalpath",
+    "-pspath",
+    "-destination",
+    "-filepath",
+    "-filename",
+    "-outfile",
+    "-fullname",
+    "-name",
+    "-newname",
+    "-source",
+    "-target",
+    "-directory",
+]);
+
+/**
+ * `findstr` switches that take no value. The value-taking forms (`/a:`, `/c:`,
+ * `/d:`, `/f:`, `/g:`) are recognized separately.
+ */
+const FINDSTR_FLAGS = new Set(["/b", "/e", "/i", "/l", "/m", "/n", "/o", "/p", "/r", "/s", "/v", "/x", "/off", "/offline"]);
+
+/**
+ * `findstr` switches whose value is never a path (`/a:` color attributes,
+ * `/c:` search string) and switches whose value lists real paths (`/d:`
+ * directories, `/f:` file list, `/g:` pattern file).
+ */
+const FINDSTR_NON_PATH_VALUE_OPTIONS = new Set(["a", "c"]);
+const FINDSTR_PATH_VALUE_OPTIONS = new Set(["d", "f", "g"]);
+
+/**
+ * Canonical cmdlet name for a PowerShell command (aliases resolved, lowercased).
+ */
+function canonicalPowerShellCommand(name: string): string {
+    const normalized = normalizeCommandName(name);
+    return POWERSHELL_COMMAND_ALIASES[normalized] ?? normalized;
+}
+
+/**
+ * Resolve a parameter token to its full name using PowerShell's unique-prefix
+ * rule. Returns null for unknown or ambiguous parameters, whose value is then
+ * left to the positional handling (so it stays bounds-checked).
+ */
+function resolvePowerShellParam(token: string): string | null {
+    if (!token.startsWith("-") || token.length < 2) return null;
+
+    const name = token.toLowerCase();
+    const matches = [...POWERSHELL_NON_PATH_PARAMS, ...POWERSHELL_PATH_PARAMS].filter(param => param.startsWith(name));
+    return matches.length === 1 ? matches[0]! : null;
+}
+
+/**
+ * Extract file-path arguments from a PowerShell cmdlet call, skipping the value
+ * of pattern/wildcard/comparison/content parameters and the positional pattern
+ * of `Select-String`, so that a regex such as `-Pattern "/song|`"song`""` is
+ * not mistaken for an absolute path.
+ */
+function extractPowerShellPathArgs(args: string[]): string[] {
+    const command = canonicalPowerShellCommand(args[0]!);
+    let positionalPatternPending = POWERSHELL_PATTERN_POSITION_COMMANDS.has(command);
+
+    const paths: string[] = [];
+    for (let i = 1; i < args.length; i++) {
+        const token = args[i]!;
+
+        if (token.startsWith("-") && token.length > 1) {
+            const param = resolvePowerShellParam(token);
+            if (param === null) continue; // unknown/ambiguous: leave the value positional
+
+            if (POWERSHELL_NON_PATH_PARAMS.has(param)) {
+                // A named -Pattern fills the positional pattern slot, so the
+                // next positional argument is a real path.
+                if (POWERSHELL_PATTERN_PARAMS.has(param)) positionalPatternPending = false;
+                i++; // consume the parameter value
+                continue;
+            }
+
+            // A path parameter carries its own path, which must be
+            // bounds-checked and is not the positional pattern.
+            const value = args[i + 1];
+            if (value !== undefined && !value.startsWith("-")) {
+                const path = extractPathValue(value);
+                if (path) paths.push(path);
+                i++;
+            }
+            continue;
+        }
+
+        if (positionalPatternPending) {
+            positionalPatternPending = false;
+            continue;
+        }
+
+        const path = extractPathValue(token);
+        if (path) {
+            paths.push(path);
+        }
+    }
+
+    return paths;
+}
+
+/**
+ * Extract file-path arguments from a `findstr` call. Like `grep`, its first
+ * positional argument is the search string and the remaining positionals are
+ * files.
+ */
+function extractFindstrPathArgs(args: string[]): string[] {
+    const paths: string[] = [];
+    let patternSupplied = false;
+
+    for (let i = 1; i < args.length; i++) {
+        const token = args[i]!;
+
+        if (FINDSTR_FLAGS.has(token.toLowerCase())) continue;
+
+        const valueOption = /^\/([a-z]):(.*)$/i.exec(token);
+        if (valueOption) {
+            const option = valueOption[1]!.toLowerCase();
+            const value = valueOption[2]!;
+            if (FINDSTR_NON_PATH_VALUE_OPTIONS.has(option)) {
+                // `/c:string` supplies the search string itself.
+                if (option === "c") patternSupplied = true;
+                continue;
+            }
+            if (FINDSTR_PATH_VALUE_OPTIONS.has(option)) {
+                // `/d:`/`/f:`/`/g:` list files or directories to search.
+                patternSupplied = true;
+                const path = extractPathValue(value);
+                if (path) paths.push(path);
+                continue;
+            }
+        }
+
+        if (!patternSupplied) {
+            patternSupplied = true;
+            continue;
+        }
+
+        const path = extractPathValue(token);
+        if (path) {
+            paths.push(path);
+        }
+    }
+
+    return paths;
+}
+
+/**
+ * Extract file-path arguments from a single command's args, skipping regex
+ * patterns, sed scripts, awk programs and `find` predicates so that a pattern
+ * such as `/etc/passwd` is not mistaken for an absolute path.
+ */
+function extractPosixPathArgs(args: string[]): string[] {
+    const command = normalizeCommandName(args[0]!);
+    const findCommand = command === "find";
 
     // In modes like `rg --files`, there is no pattern at all — every
     // positional argument is a path.
@@ -195,6 +450,11 @@ export function extractPathArgs(args: string[]): string[] {
 
     for (let i = 1; i < args.length; i++) {
         const token = args[i]!;
+
+        if (findCommand && FIND_PATTERN_PREDICATES.has(token.toLowerCase())) {
+            i++; // the predicate value is a pattern, not a path
+            continue;
+        }
 
         if (patternFirst) {
             if (token === "--") {
@@ -258,4 +518,27 @@ export function extractPathArgs(args: string[]): string[] {
     }
 
     return paths;
+}
+
+/**
+ * Extract the file-path arguments of a single command, for both shells. Regex
+ * and wildcard arguments are skipped: grep/rg/sed/awk patterns (whichever shell
+ * launched them), `find` predicates, `findstr` search strings and PowerShell
+ * pattern/wildcard parameters. Everything else that looks like a path is
+ * bounds-checked.
+ */
+export function extractPathArgs(args: string[], shell: "bash" | "powershell" = "bash"): string[] {
+    if (args.length === 0) return [];
+
+    const command = normalizeCommandName(args[0]!);
+
+    // grep/rg/sed/awk/find keep their pattern-first layout no matter which
+    // shell launched them, so they are always handled the same way.
+    if (command === "find" || PATTERN_POSITION_COMMANDS.has(command)) return extractPosixPathArgs(args);
+
+    if (shell === "powershell") {
+        return command === "findstr" ? extractFindstrPathArgs(args) : extractPowerShellPathArgs(args);
+    }
+
+    return extractPosixPathArgs(args);
 }

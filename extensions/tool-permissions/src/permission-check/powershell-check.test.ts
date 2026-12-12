@@ -113,6 +113,170 @@ describe("checkPermission: powershell bounds", () => {
 });
 
 // ============================================================================
+// Regex/pattern arguments that look like paths
+// ============================================================================
+
+describe("checkPermission: powershell pattern arguments", () => {
+    const allowSelectString = makePerms({ allow: [{ category: "bash", pattern: "Select-String *" }] });
+
+    test("Select-String -Pattern is not treated as a path", async () => {
+        const command = 'Select-String -Path *.md,*.yml,*.json,src\\*.ts -Pattern "/song|`"song`""';
+        const result = await checkPermission("powershell", { command }, allowSelectString, cwd);
+        expect(result.outOfBoundsPath).toBeUndefined();
+        expect(result.decision).toBe("allow");
+    });
+
+    test("Select-String -Pattern with a slash is not treated as a path", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String -Pattern /tmp/secret -Path src/a.ts" }, allowSelectString, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("sls alias: -Pattern is not treated as a path", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "sls *" }] });
+        const result = await checkPermission("powershell", { command: "sls -Pattern /tmp/secret src/a.ts" }, perms, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("abbreviated -Patt is recognized as -Pattern", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String -Patt /tmp/secret src/a.ts" }, allowSelectString, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("ambiguous -Pat prefix keeps the value bounds-checked", async () => {
+        // -Pat could be -Path or -Pattern, so it must not be skipped.
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "*" }] });
+        const result = await checkPermission("powershell", { command: "Get-ChildItem -Pat /etc/passwd" }, perms, cwd);
+        expect(result.decision).toBe("ask");
+        expect(result.outOfBoundsPath).toContain("passwd");
+    });
+
+    test("-Pattern:value colon form is not treated as a path", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String -Pattern:/tmp/secret src/a.ts" }, allowSelectString, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("-Path:value colon form is still bounds-checked", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String -Path:/etc/passwd -Pattern foo" }, allowSelectString, cwd);
+        expect(result.decision).toBe("ask");
+        expect(result.outOfBoundsPath).toContain("passwd");
+    });
+
+    test("-Path before -Pattern is still bounds-checked", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String -Path /etc/passwd -Pattern foo" }, allowSelectString, cwd);
+        expect(result.decision).toBe("ask");
+        expect(result.outOfBoundsPath).toContain("passwd");
+    });
+
+    test("Select-String positional pattern is not treated as a path", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String /tmp/secret src/a.ts" }, allowSelectString, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("Select-String real file arguments are still bounds-checked", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String -Pattern foo /etc/passwd" }, allowSelectString, cwd);
+        expect(result.decision).toBe("ask");
+        expect(result.outOfBoundsPath).toContain("passwd");
+    });
+
+    test("Select-String -Path value is still bounds-checked", async () => {
+        const result = await checkPermission("powershell", { command: "Select-String -Pattern foo -Path /etc/passwd" }, allowSelectString, cwd);
+        expect(result.decision).toBe("ask");
+        expect(result.outOfBoundsPath).toContain("passwd");
+    });
+
+    test("Get-ChildItem -Filter is not treated as a path", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "Get-ChildItem *" }] });
+        const result = await checkPermission("powershell", { command: "Get-ChildItem -Filter ../*" }, perms, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("Get-Content -Delimiter is not treated as a path", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "Get-Content *" }] });
+        const result = await checkPermission("powershell", { command: "Get-Content -Delimiter / file.txt" }, perms, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("Set-Content -Value is not treated as a path", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "Set-Content *" }] });
+        const result = await checkPermission("powershell", { command: "Set-Content -Value a/b out.txt" }, perms, cwd);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("wildcard filters are not treated as paths on any cmdlet", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "*" }] });
+        for (const command of [
+            "Copy-Item -Include '/tmp/*' -Path src -Destination out",
+            "Remove-Item -Exclude '/tmp/*' -Path src",
+            "Get-Item -Filter '/tmp/*' -Path src",
+            "Test-Path -Include '/tmp/*' src",
+        ]) {
+            const result = await checkPermission("powershell", { command }, perms, cwd);
+            expect(result.outOfBoundsPath).toBeUndefined();
+        }
+    });
+
+    test("Where-Object comparison operands are not treated as paths", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "*" }] });
+        for (const command of [
+            "Get-ChildItem | Where-Object -Property Name -Match '/tmp'",
+            "Get-ChildItem | Where-Object -Property Name -Like '/tmp/*'",
+            "Get-ChildItem | Where-Object -Property Name -NotMatch '/tmp'",
+            "Get-ChildItem | Where-Object -Property Name -EQ '/tmp'",
+        ]) {
+            const result = await checkPermission("powershell", { command }, perms, cwd);
+            expect(result.outOfBoundsPath).toBeUndefined();
+        }
+    });
+
+    test("content values are not treated as paths", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "*" }] });
+        for (const command of [
+            "New-Item -ItemType Directory -Path build -Value '/etc/passwd'",
+            "Set-Item -Path foo -Value '/etc/passwd'",
+            "Out-File -FilePath out.txt -Encoding utf8",
+        ]) {
+            const result = await checkPermission("powershell", { command }, perms, cwd);
+            expect(result.outOfBoundsPath).toBeUndefined();
+        }
+    });
+
+    test("findstr search string is not treated as a path", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "*" }] });
+        const result = await checkPermission("powershell", { command: "findstr /etc/passwd file.txt" }, perms, cwd);
+        expect(result.outOfBoundsPath).toBeUndefined();
+
+        const flags = await checkPermission("powershell", { command: "findstr /i /n /c:\"/etc/passwd\" file.txt" }, perms, cwd);
+        expect(flags.outOfBoundsPath).toBeUndefined();
+    });
+
+    test("findstr file arguments are still bounds-checked", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "*" }] });
+        const result = await checkPermission("powershell", { command: "findstr foo /etc/passwd" }, perms, cwd);
+        expect(result.outOfBoundsPath).toContain("passwd");
+
+        const patternFile = await checkPermission("powershell", { command: "findstr /g:/etc/patterns file.txt" }, perms, cwd);
+        expect(patternFile.outOfBoundsPath).toContain("patterns");
+    });
+
+    test("bash pattern commands run from powershell skip their pattern", async () => {
+        const perms = makePerms({ allow: [{ category: "bash", pattern: "*" }] });
+        for (const command of [
+            "grep '/etc/passwd' src/a.ts",
+            "rg '/tmp/secret' src",
+            "rg.exe '/tmp/secret' src",
+            "sed '/etc/passwd/d' src/a.ts",
+            "find . -name '/etc/passwd'",
+        ]) {
+            const result = await checkPermission("powershell", { command }, perms, cwd);
+            expect(result.outOfBoundsPath).toBeUndefined();
+        }
+
+        const realFile = await checkPermission("powershell", { command: "grep foo /etc/passwd" }, perms, cwd);
+        expect(realFile.outOfBoundsPath).toContain("passwd");
+    });
+});
+
+// ============================================================================
 // Sensitive paths and complex structures
 // ============================================================================
 

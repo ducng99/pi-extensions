@@ -46,12 +46,13 @@ function getCdTarget(
  * subdirectories (.pi/plans, .claude/plans) are exempt.
  */
 function isCommandOnSensitivePath(
+    shell: "bash" | "powershell",
     args: string[],
     redirectTargets: string[],
     resolveCwd: string,
     boundaryCwd: string,
 ): boolean {
-    for (const path of extractPathArgs(args)) {
+    for (const path of extractPathArgs(args, shell)) {
         if (path === "/dev/null" || /^nul:?$/i.test(path)) continue;
         if (isSensitivePath(resolveArgPath(path, resolveCwd), boundaryCwd)) return true;
     }
@@ -68,6 +69,7 @@ function isCommandOnSensitivePath(
  * path is in-bounds.
  */
 function findOutOfBoundsPath(
+    shell: "bash" | "powershell",
     args: string[],
     redirectTargets: string[],
     resolveCwd: string,
@@ -75,7 +77,7 @@ function findOutOfBoundsPath(
     additionalDirs: string[],
     isSessionAllowed?: (path: string) => boolean,
 ): string | null {
-    for (const path of extractPathArgs(args)) {
+    for (const path of extractPathArgs(args, shell)) {
         // Skip /dev/null (POSIX) and NUL (Windows) null devices — they are
         // not real filesystem paths and should never trigger out-of-bounds.
         if (path === "/dev/null" || /^nul:?$/i.test(path)) continue;
@@ -186,7 +188,7 @@ export async function checkShellPermission(
         // 3. Out-of-bounds check for this command using the effective cwd to
         // resolve relative paths, but the original session cwd as the bound.
         const outOfBoundsPath = effectiveCwd
-            ? findOutOfBoundsPath(leafCmd.args, leafCmd.redirectTargets, effectiveCwd, cwd, additionalDirs, isSessionAllowed)
+            ? findOutOfBoundsPath(spec.toolName, leafCmd.args, leafCmd.redirectTargets, effectiveCwd, cwd, additionalDirs, isSessionAllowed)
             : null;
         if (outOfBoundsPath) {
             return {
@@ -199,7 +201,7 @@ export async function checkShellPermission(
         // 3b. Sensitive path check: paths inside .pi/.claude must always ask
         // (the plans subdirectories are exempt — they hold only the agent's
         // own notes, not permission rules).
-        if (effectiveCwd && isCommandOnSensitivePath(leafCmd.args, leafCmd.redirectTargets, effectiveCwd, cwd)) {
+        if (effectiveCwd && isCommandOnSensitivePath(spec.toolName, leafCmd.args, leafCmd.redirectTargets, effectiveCwd, cwd)) {
             return { decision: "ask", reason: "⚠ Accessing sensitive files/directories." };
         }
 

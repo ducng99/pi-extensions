@@ -13,7 +13,7 @@ import { stripWrapperCommands } from "./wrapper-strip";
  * default allow list differ.
  */
 export interface ShellSpec {
-    toolName: string;
+    toolName: "bash" | "powershell";
     /** Load the grammar; idempotent. Throws when the grammar cannot be loaded. */
     ensureInitialized(): Promise<void>;
     parse(command: string): ParseResult;
