@@ -21,7 +21,7 @@
  * entries) and restored on session resume; reconnecting is lazy.
  */
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { EditToolInput, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
     createBashTool,
     createEditTool,
@@ -101,6 +101,18 @@ export default function (pi: ExtensionAPI) {
         // another padded Box, adding an extra 1-space of padding around the tool.
         renderShell: "self",
         defaultActive: false,
+        prepareArguments: (args: unknown) => {
+            if (typeof args === "object" && args !== null && "edits" in args && typeof args.edits === "string") {
+                const edits = JSON.parse(args.edits);
+                args = { ...args, edits } as EditToolInput;
+            }
+
+            if (localEdit.prepareArguments) {
+                return localEdit.prepareArguments(args);
+            }
+
+            return args as EditToolInput;
+        },
         async execute(id, params, signal, onUpdate, ctx) {
             const remote = getActiveRemote();
             if (!remote) return localEdit.execute(id, params, signal, onUpdate);
