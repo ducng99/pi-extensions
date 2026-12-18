@@ -42,9 +42,11 @@ export function renderCall(
     theme: Theme,
 ): Component {
     const agentName = (args.agent as string) || "...";
+    const runName = args.name as string | undefined;
     const task = (args.task as string) || "";
     const preview = task ? (task.length > 60 ? `${task.slice(0, 60)}...` : task) : "...";
     let text = theme.fg("toolTitle", theme.bold("subagent ")) + theme.fg("accent", agentName);
+    if (runName) text += theme.fg("dim", ` (${runName})`);
     if (args.runInBackground) text += theme.fg("warning", " (background)");
     text += `\n  ${theme.fg("dim", preview)}`;
     return new Text(text, 0, 0);
@@ -66,11 +68,10 @@ export function renderResult(
     if (details.mode === "background" && details.backgroundTasks && details.backgroundTasks.length > 0) {
         const bg = details.backgroundTasks;
         const icon = theme.fg("accent", "▶");
-        let text = `${icon} ${theme.fg("toolTitle", theme.bold("background started"))}`;
-        for (const task of bg) {
-            text += `\n${theme.fg("muted", "─── ")}${theme.fg("accent", task.agent)} ${theme.fg("dim", task.backgroundId)}`;
-            text += `\n${theme.fg("muted", "Output: ")}${theme.fg("dim", task.outputPath)}`;
-        }
+        const lines = bg.map(task =>
+            `${icon} ${theme.fg("toolTitle", theme.bold("background started"))} ${theme.fg("muted", "Output: ")}${theme.fg("dim", task.outputPath)}`,
+        );
+        const text = lines.join("\n");
         return new Text(text, 0, 0);
     }
 

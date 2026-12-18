@@ -50,6 +50,7 @@ export interface BackgroundTaskInfo {
     backgroundId: string;
     pid: number;
     agent: string;
+    name?: string;
     task: string;
     outputPath: string;
     errorPath: string;

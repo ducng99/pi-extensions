@@ -143,7 +143,7 @@ function createExtensionUIHandler(pi: ExtensionAPI, ctx: ExtensionContext): Exte
 }
 
 export default function subagentExtension(pi: ExtensionAPI) {
-    const backgroundAgents = new Map<string, { agent: string; task: string }>();
+    const backgroundAgents = new Map<string, { agent: string; task: string; state: "running" | "done" | "failed" }>();
 
     function updateBackgroundWidget(ui: ExtensionUIContext) {
         const WIDGET_KEY = "my-subagent-widget";
@@ -152,9 +152,10 @@ export default function subagentExtension(pi: ExtensionAPI) {
             return;
         }
         const theme = ui.theme;
-        const lines = Array.from(backgroundAgents.values()).map(({ agent, task }) => {
+        const lines = Array.from(backgroundAgents.values()).map(({ agent, task, state }) => {
             const truncated = truncateTaskForStatus(task, MAX_TASK_STATUS_LENGTH);
-            return theme.fg("accent", "●") + " " + theme.fg("dim", agent) + " " + truncated;
+            const dot = state === "running" ? theme.fg("accent", "○") : state === "done" ? theme.fg("accent", "●") : theme.fg("error", "●");
+            return dot + " " + theme.fg("dim", agent) + " " + truncated;
         });
         ui.setWidget(WIDGET_KEY, lines, { placement: "belowEditor" });
     }
@@ -275,13 +276,19 @@ paths, line numbers, what specifically to change.
                 }
 
                 const theme = ctx.ui.theme;
-                backgroundAgents.set(bg.backgroundId, { agent: bg.agent, task: bg.task });
+                const displayName = params.name || bg.agent;
+                backgroundAgents.set(bg.backgroundId, { agent: params.name || bg.agent, task: bg.task, state: "running" });
                 updateBackgroundWidget(ctx.ui);
 
                 bg.done.then(async ({ exitCode }) => {
                     const icon = exitCode === 0 ? theme.fg("success", "✓") : theme.fg("error", "✗");
-                    setTimeout(() => backgroundAgents.delete(bg.backgroundId), 10000);
+                    const entry = backgroundAgents.get(bg.backgroundId);
+                    if (entry) entry.state = exitCode === 0 ? "done" : "failed";
                     updateBackgroundWidget(ctx.ui);
+                    setTimeout(() => {
+                        backgroundAgents.delete(bg.backgroundId);
+                        updateBackgroundWidget(ctx.ui);
+                    }, 10000);
 
                     // Read output and notify user (small delay to ensure file is flushed)
                     await new Promise(resolve => setTimeout(resolve, 100));
@@ -333,7 +340,7 @@ paths, line numbers, what specifically to change.
 
                         pi.sendMessage({
                             customType: "subagent-bg-result",
-                            content: `${icon} ${bg.agent} ${status}:\n${outputText}`,
+                            content: `${icon} ${displayName} ${status}:\n${outputText}`,
                             display: true,
                         }, {
                             triggerTurn: true,
@@ -344,7 +351,7 @@ paths, line numbers, what specifically to change.
                         const status = exitCode === 0 ? "completed" : `failed (exit ${exitCode})`;
                         pi.sendMessage({
                             customType: "subagent-bg-result",
-                            content: `${icon} ${bg.agent} ${status}`,
+                            content: `${icon} ${displayName} ${status}`,
                             display: true,
                         }, {
                             triggerTurn: true,
@@ -355,12 +362,13 @@ paths, line numbers, what specifically to change.
 
                 // Strip the 'done' Promise before including in details to avoid cloning errors
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                const { done: _, ...bgInfo } = bg;
+                const { done: _, ...bgBase } = bg;
+                const bgInfo = { ...bgBase, name: params.name };
                 return {
                     content: [
                         {
                             type: "text",
-                            text: `Started agent ${bg.agent} in background (${bg.backgroundId}).\nOutput: ${bg.outputPath}\nErrors: ${bg.errorPath}`,
+                            text: `Started agent ${displayName} in background (${bg.backgroundId}).\nOutput: ${bg.outputPath}\nErrors: ${bg.errorPath}`,
                         },
                     ],
                     details: makeDetails("background")([], [bgInfo]),
