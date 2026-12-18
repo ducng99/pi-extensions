@@ -225,6 +225,24 @@ describe("checkPermission: default allowed tools", () => {
         expect(result.decision).toBe("allow");
     });
 
+    test("allows spawn_teammate by default with no rules", async () => {
+        const perms = makePerms({});
+        const result = await checkPermission("spawn_teammate", { id: "worker" }, perms);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("allows send_message by default with no rules", async () => {
+        const perms = makePerms({});
+        const result = await checkPermission("send_message", { to: "lead", message: "done" }, perms);
+        expect(result.decision).toBe("allow");
+    });
+
+    test("allows stop_teammate by default with no rules", async () => {
+        const perms = makePerms({});
+        const result = await checkPermission("stop_teammate", { id: "worker" }, perms);
+        expect(result.decision).toBe("allow");
+    });
+
     test("explicit deny still overrides default allowed", async () => {
         const perms = makePerms({ deny: [{ category: "ask_user_questions", pattern: "*" }] });
         const result = await checkPermission("ask_user_questions", {}, perms);

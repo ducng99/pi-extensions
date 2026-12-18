@@ -1,0 +1,482 @@
+/**
+ * Teammates - run extra pi TUI sessions in tmux panes next to the current one
+ * and let them exchange messages.
+ *
+ * The listening socket is owned by a detached hub daemon so it keeps running
+ * across a main-session reload. The lead session connects to the daemon as a
+ * client, teammates connect back to the daemon, and all messages between them
+ * are routed through it.
+ */
+
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
+import { Container, Markdown, Text } from "@earendil-works/pi-tui";
+
+import { getPiInvocation } from "../shared/pi-invocation/index";
+import { TeammateClient } from "./client";
+import { type DaemonState, readDaemonState, removeDaemonState, spawnDaemon, stateFileFor } from "./daemon-manager";
+import type { TeammateInfo } from "./hub";
+import { decodeInit, encodeInit, LEAD_ID, TEAMMATE_FLAG, TEAMMATE_ID_PATTERN } from "./protocol";
+import { SendMessageParams, SpawnTeammateParams, StopTeammateParams } from "./schema";
+import { isInsideTmux, isTmuxInstalled, killPane, paneExists, splitPane } from "./tmux";
+
+const MESSAGE_TYPE = "teammate-message";
+const STATUS_TYPE = "teammate-status";
+const SPAWN_TOOL = "spawn_teammate";
+const SEND_TOOL = "send_message";
+const STOP_TOOL = "stop_teammate";
+const CONNECT_TIMEOUT_MS = 30_000;
+const ATTACH_TIMEOUT_MS = 2_000;
+const SHUTDOWN_GRACE_MS = 1_500;
+
+interface TeammateMessageDetails {
+    from: string;
+    to: string;
+}
+
+function formatIncoming(from: string, content: string): string {
+    const sender = from === LEAD_ID ? "the lead session" : `teammate "${from}"`;
+    return `<message from="${from}">\nMessage from ${sender}. Reply with the ${SEND_TOOL} tool (to: "${from}") if a response is needed.\n\n${content}\n</message>`;
+}
+
+function leadSessionKey(ctx: ExtensionContext): string {
+    const manager = ctx.sessionManager;
+    const id = manager.getSessionId();
+    if (id) return `session:${id}`;
+    const file = manager.getSessionFile();
+    if (file) return `file:${file}`;
+    return `cwd:${ctx.cwd}`;
+}
+
+export default function teammatesExtension(pi: ExtensionAPI) {
+    if (!isTmuxInstalled()) return;
+
+    pi.registerFlag(TEAMMATE_FLAG, {
+        description: "Internal: start as a teammate of another pi session (set by the teammates extension)",
+        type: "string",
+    });
+
+    let client: TeammateClient | undefined;
+    let hubClient: TeammateClient | undefined;
+    let daemonState: DaemonState | undefined;
+    let stateFile: string | undefined;
+    let latestCtx: ExtensionContext | undefined;
+
+    const postStatus = (text: string) => {
+        void pi.sendMessage({ customType: STATUS_TYPE, content: text, display: true }, { triggerTurn: false });
+    };
+
+    const pendingCompactions: Array<{ from: string; queueMessage: () => void }> = [];
+    let compacting = false;
+
+    const startCompaction = (from: string, queueMessage: () => void) => {
+        const ctx = latestCtx;
+        if (!ctx) {
+            queueMessage();
+            return;
+        }
+        compacting = true;
+        ctx.compact({
+            onComplete: () => {
+                compacting = false;
+                queueMessage();
+            },
+            onError: (error) => {
+                compacting = false;
+                postStatus(`Compaction before message from "${from}" failed: ${error.message}`);
+                queueMessage();
+            },
+        });
+    };
+
+    const flushPendingCompactions = () => {
+        if (compacting || !latestCtx) return;
+        const next = pendingCompactions.shift();
+        if (!next) return;
+        startCompaction(next.from, next.queueMessage);
+    };
+
+    const deliverIncoming = (from: string, to: string, content: string, compact = false) => {
+        const queueMessage = () => {
+            void pi.sendMessage<TeammateMessageDetails>({
+                customType: MESSAGE_TYPE,
+                content: formatIncoming(from, content),
+                display: true,
+                details: { from, to },
+            }, { triggerTurn: true, deliverAs: "steer" });
+        };
+        const ctx = latestCtx;
+        if (!compact || !ctx) {
+            queueMessage();
+            return;
+        }
+        if (!ctx.isIdle() || compacting) {
+            pendingCompactions.push({ from, queueMessage });
+            return;
+        }
+        startCompaction(from, queueMessage);
+    };
+
+    const createLeadClient = (init: { id: string; address: string; token: string }): TeammateClient => {
+        const leadClient = new TeammateClient(init, {
+            onMessage: (from, content, compact) => deliverIncoming(from, LEAD_ID, content, compact),
+            onTeammateDisconnect: id => postStatus(`Teammate "${id}" disconnected.`),
+            onDisconnect: () => {
+                if (hubClient === leadClient) hubClient = undefined;
+                daemonState = undefined;
+                postStatus("Disconnected from the teammate hub.");
+            },
+        });
+        return leadClient;
+    };
+
+    const attachExistingLead = async (ctx: ExtensionContext): Promise<boolean> => {
+        const key = leadSessionKey(ctx);
+        const file = stateFileFor(key);
+        stateFile = file;
+        const state = readDaemonState(file);
+        if (!state || state.sessionKey !== key) {
+            if (state) removeDaemonState(file);
+            return false;
+        }
+        const candidate = createLeadClient({ id: LEAD_ID, address: state.address, token: state.token });
+        try {
+            await candidate.connect(ATTACH_TIMEOUT_MS);
+            const teammates = await candidate.request<TeammateInfo[]>("list", {}, { timeoutMs: ATTACH_TIMEOUT_MS });
+            hubClient = candidate;
+            daemonState = state;
+            const lastConnected = [...teammates].reverse().find(t => t.paneId);
+            lastTeammatePane = lastConnected?.paneId;
+            return true;
+        }
+        catch {
+            candidate.close();
+            removeDaemonState(file);
+            return false;
+        }
+    };
+
+    const getLeadClient = async (): Promise<TeammateClient> => {
+        if (hubClient?.connected) return hubClient;
+        const ctx = latestCtx;
+        if (!ctx) throw new Error("The session is not ready yet.");
+        if (await attachExistingLead(ctx)) return hubClient!;
+
+        const key = leadSessionKey(ctx);
+        const file = stateFileFor(key);
+        stateFile = file;
+        const state = await spawnDaemon(key, file);
+        const candidate = createLeadClient({ id: LEAD_ID, address: state.address, token: state.token });
+        try {
+            await candidate.connect(ATTACH_TIMEOUT_MS);
+        }
+        catch (error) {
+            candidate.close();
+            removeDaemonState(file);
+            try {
+                process.kill(state.pid, "SIGTERM");
+            }
+            catch {
+                // Daemon may already be gone
+            }
+            throw error;
+        }
+        hubClient = candidate;
+        daemonState = state;
+        return candidate;
+    };
+
+    let lastTeammatePane: string | undefined;
+    let paneQueue: Promise<unknown> = Promise.resolve();
+
+    /** The first teammate goes beside the lead; later ones stack below the most recent teammate pane. Serialized so parallel spawns stack correctly. */
+    const placeTeammatePane = (cwd: string, invocation: { command: string; args: string[] }, signal: AbortSignal | undefined): Promise<string> => {
+        const placement = paneQueue.then(async () => {
+            const stackOn = lastTeammatePane && await paneExists(pi, lastTeammatePane) ? lastTeammatePane : undefined;
+            const paneId = await splitPane(pi, {
+                target: stackOn ?? process.env.TMUX_PANE!,
+                direction: stackOn ? "vertical" : "horizontal",
+                cwd,
+                command: invocation.command,
+                args: invocation.args,
+                signal,
+            });
+            lastTeammatePane = paneId;
+            return paneId;
+        });
+        paneQueue = placement.catch(() => {});
+        return placement;
+    };
+
+    pi.registerMessageRenderer<TeammateMessageDetails>(MESSAGE_TYPE, (message, options, theme) => {
+        const from = message.details?.from ?? "?";
+        const container = new Container();
+        container.addChild(new Text(theme.fg("accent", "✉ ") + theme.fg("toolTitle", theme.bold(`message from ${from}`)), options.outputPad, 0));
+        const raw = typeof message.content === "string" ? message.content : "";
+        const body = raw.replace(/^<message[^>]*>\n[^\n]*\n\n/, "").replace(/\n<\/message>$/, "");
+        const preview = options.expanded ? body : body.split("\n").slice(0, 8).join("\n");
+        container.addChild(new Markdown(preview, options.outputPad, 0, getMarkdownTheme()));
+        return container;
+    });
+
+    pi.registerMessageRenderer(STATUS_TYPE, (message, options, theme) => {
+        const text = typeof message.content === "string" ? message.content : "";
+        return new Text(theme.fg("dim", `● ${text}`), options.outputPad, 0);
+    });
+
+    pi.registerTool({
+        name: SPAWN_TOOL,
+        label: "Spawn Teammate",
+        description: "Launch a new interactive pi session in a tmux split pane, in the same working directory, identified by an id. The teammate runs independently and the user can interact with it directly. Use send_message to talk to it; its messages arrive in this session automatically.",
+        promptSnippet: "Launch a teammate pi session in a tmux pane that you can message",
+        promptGuidelines: [
+            `Use ${SPAWN_TOOL} only when work benefits from a separate, long-lived, user-visible pi session; prefer subagents for one-shot tasks.`,
+            `Teammates spawned by ${SPAWN_TOOL} report back with messages that arrive on their own; do not poll or sleep waiting for them.`,
+        ],
+        parameters: SpawnTeammateParams,
+
+        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+            if (client) throw new Error("Teammates cannot spawn their own teammates.");
+            if (!isInsideTmux()) throw new Error("This pi session is not running inside tmux, so a pane cannot be split.");
+            if (!TEAMMATE_ID_PATTERN.test(params.id) || params.id === LEAD_ID) {
+                throw new Error(`Invalid teammate id "${params.id}". Use 1-32 letters, digits, "-" or "_", and not "${LEAD_ID}".`);
+            }
+
+            const lead = await getLeadClient();
+            const existing = await lead.request<TeammateInfo[]>("list");
+            if (existing.some(t => t.id === params.id)) throw new Error(`Teammate "${params.id}" already exists.`);
+            await lead.request("register", { id: params.id });
+
+            const args = [`--${TEAMMATE_FLAG}`, encodeInit({ id: params.id, address: daemonState!.address, token: daemonState!.token })];
+            if (params.model) args.push("--model", params.model);
+            const invocation = getPiInvocation(args);
+
+            let paneId: string | undefined;
+            try {
+                paneId = await placeTeammatePane(ctx.cwd, invocation, signal);
+                await lead.request("set_pane", { id: params.id, paneId });
+                await lead.request("wait", { id: params.id, timeoutMs: CONNECT_TIMEOUT_MS }, {
+                    timeoutMs: CONNECT_TIMEOUT_MS + 5_000,
+                    signal,
+                });
+                if (params.task) await lead.send(params.id, params.task);
+            }
+            catch (error) {
+                try {
+                    await lead.request("unregister", { id: params.id }, { timeoutMs: 2_000 });
+                }
+                catch {
+                    // Registration may already be gone
+                }
+                if (paneId) await killPane(pi, paneId);
+                throw error;
+            }
+
+            const summary = params.task
+                ? `Teammate "${params.id}" started in tmux pane ${paneId} and received its task.`
+                : `Teammate "${params.id}" started in tmux pane ${paneId}. Send it a task with ${SEND_TOOL}.`;
+            return {
+                content: [{ type: "text", text: summary }],
+                details: { id: params.id, paneId },
+            };
+        },
+
+        renderCall(args, theme) {
+            let text = theme.fg("toolTitle", theme.bold("spawn_teammate ")) + theme.fg("accent", args.id ?? "...");
+            if (args.model) text += theme.fg("dim", ` (${args.model})`);
+            if (args.task) {
+                const task = args.task.replace(/\s+/g, " ");
+                text += `\n  ${theme.fg("dim", task.length > 80 ? `${task.slice(0, 80)}...` : task)}`;
+            }
+            return new Text(text, 0, 0);
+        },
+    });
+
+    pi.registerTool({
+        name: SEND_TOOL,
+        label: "Send Message",
+        description: `Send a message to another pi session in the team. From the lead session, "to" is a teammate id. From a teammate, "to" is "${LEAD_ID}" for the session that spawned you, or another teammate's id. Replies arrive in this session automatically as messages.`,
+        promptSnippet: "Send a message to a teammate pi session or to the lead session",
+        promptGuidelines: [
+            `Use ${SEND_TOOL} to hand work to teammates and to report results back; the receiving session sees only what you put in the message, so include all needed context.`,
+            `Never send thank-you, acknowledgement, or other pure courtesy messages with ${SEND_TOOL}; they cost tokens and add nothing.`,
+        ],
+        parameters: SendMessageParams,
+
+        async execute(_toolCallId, params) {
+            const to = params.to.trim();
+            const compact = params.compact === true;
+            if (client) {
+                await client.send(to, params.message, compact);
+            }
+            else {
+                if (!hubClient?.connected) throw new Error(`No teammates are running. Start one with ${SPAWN_TOOL} first.`);
+                if (to === LEAD_ID) throw new Error("This is the lead session; choose a teammate id.");
+                await hubClient.send(to, params.message, compact);
+            }
+            return {
+                content: [{ type: "text", text: `Message delivered to "${to}".` }],
+                details: { to },
+            };
+        },
+
+        renderCall(args, theme) {
+            let text = theme.fg("toolTitle", theme.bold("send_message ")) + theme.fg("muted", "→ ") + theme.fg("accent", args.to ?? "...");
+            if (args.compact) text += theme.fg("dim", " (compact)");
+            if (args.message) {
+                const message = args.message.replace(/\s+/g, " ");
+                text += `\n  ${theme.fg("dim", message.length > 80 ? `${message.slice(0, 80)}...` : message)}`;
+            }
+            return new Text(text, 0, 0);
+        },
+    });
+
+    const stopTeammate = async (id: string): Promise<string | undefined> => {
+        if (!hubClient?.connected) throw new Error(`Unknown teammate "${id}". Known teammates: (none)`);
+        const result = await hubClient.request<{ paneId?: string | null }>("stop", { id, graceMs: SHUTDOWN_GRACE_MS });
+        const paneId = result.paneId ?? undefined;
+        if (paneId && await paneExists(pi, paneId)) await killPane(pi, paneId);
+        return paneId;
+    };
+
+    pi.registerTool({
+        name: STOP_TOOL,
+        label: "Stop Teammate",
+        description: `Stop a teammate started with ${SPAWN_TOOL}: asks its pi session to exit and closes its tmux pane.`,
+        promptSnippet: "Stop a teammate pi session and close its tmux pane",
+        promptGuidelines: [
+            `Use ${STOP_TOOL} once a teammate's work is finished and it is no longer needed.`,
+        ],
+        parameters: StopTeammateParams,
+
+        async execute(_toolCallId, params) {
+            if (client) throw new Error("Only the lead session can stop teammates.");
+            const id = params.id.trim();
+            const paneId = await stopTeammate(id);
+            return {
+                content: [{ type: "text", text: `Teammate "${id}" stopped${paneId ? ` and tmux pane ${paneId} closed` : ""}.` }],
+                details: { id, paneId },
+            };
+        },
+
+        renderCall(args, theme) {
+            return new Text(theme.fg("toolTitle", theme.bold("stop_teammate ")) + theme.fg("accent", args.id ?? "..."), 0, 0);
+        },
+    });
+
+    pi.registerCommand("teammates", {
+        description: "List teammate sessions",
+        handler: async (_args, ctx) => {
+            if (client) {
+                ctx.ui.notify(`This session is teammate "${client.id}" (${client.connected ? "connected" : "disconnected"}).`, "info");
+                return;
+            }
+            if (!hubClient?.connected) {
+                ctx.ui.notify("No teammates running.", "info");
+                return;
+            }
+            try {
+                const teammates = await hubClient.request<TeammateInfo[]>("list");
+                if (teammates.length === 0) {
+                    ctx.ui.notify("No teammates running.", "info");
+                    return;
+                }
+                const lines = teammates.map(t => `${t.id}  ${t.paneId ?? "-"}  ${t.connected ? "connected" : "starting"}`);
+                ctx.ui.notify(lines.join("\n"), "info");
+            }
+            catch (error) {
+                ctx.ui.notify(`Could not list teammates: ${(error as Error).message}`, "error");
+            }
+        },
+    });
+
+    pi.on("session_start", async (_event, ctx) => {
+        latestCtx = ctx;
+        const flag = pi.getFlag(TEAMMATE_FLAG);
+        const init = typeof flag === "string" && flag ? decodeInit(flag) : undefined;
+
+        if (!init) {
+            if (!isInsideTmux()) {
+                pi.setActiveTools(pi.getActiveTools().filter(name => name !== SPAWN_TOOL && name !== SEND_TOOL && name !== STOP_TOOL));
+                return;
+            }
+            await attachExistingLead(ctx);
+            return;
+        }
+
+        pi.setActiveTools(pi.getActiveTools().filter(name => name !== SPAWN_TOOL && name !== STOP_TOOL));
+        if (!pi.getSessionName()) pi.setSessionName(`teammate: ${init.id}`);
+
+        client = new TeammateClient(init, {
+            onMessage: (from, content, compact) => deliverIncoming(from, init.id, content, compact),
+            onShutdown: () => latestCtx?.shutdown(),
+            onDisconnect: () => {
+                latestCtx?.ui.setStatus("teammates", undefined);
+                postStatus("Disconnected from the lead session.");
+            },
+        });
+        try {
+            await client.connect();
+            ctx.ui.setStatus("teammates", `teammate: ${init.id}`);
+        }
+        catch (error) {
+            ctx.ui.notify(`Teammate "${init.id}" could not connect to the lead session: ${(error as Error).message}`, "error");
+        }
+    });
+
+    pi.on("before_agent_start", (event) => {
+        if (!client) return;
+        event.systemPromptOptions.promptGuidelines.push(
+            `You are teammate "${client.id}", a pi session started by a lead pi session that you can reach with ${SEND_TOOL} (to: "${LEAD_ID}"). When you finish a task received from another session, or need a decision from it, report back with ${SEND_TOOL}; plain replies are seen only by the user in your own pane.`,
+        );
+    });
+
+    pi.on("turn_end", () => {
+        flushPendingCompactions();
+    });
+
+    pi.on("agent_settled", () => {
+        flushPendingCompactions();
+    });
+
+    pi.on("session_shutdown", async (event) => {
+        latestCtx = undefined;
+        pendingCompactions.length = 0;
+        compacting = false;
+        if (client) {
+            if (event.reason === "quit") client.close();
+            else client.closeForReload();
+            client = undefined;
+            return;
+        }
+
+        const active = hubClient;
+        hubClient = undefined;
+        daemonState = undefined;
+        lastTeammatePane = undefined;
+        if (!active) {
+            if (event.reason !== "reload" && stateFile) removeDaemonState(stateFile);
+            return;
+        }
+        if (event.reason === "reload") {
+            active.closeForReload();
+            return;
+        }
+
+        let paneIds: string[] = [];
+        try {
+            const result = await active.request<{ paneIds?: string[] }>("shutdown", { graceMs: SHUTDOWN_GRACE_MS }, {
+                timeoutMs: SHUTDOWN_GRACE_MS + 5_000,
+            });
+            paneIds = result.paneIds ?? [];
+        }
+        catch {
+            // Daemon may already be stopping or gone
+        }
+        active.close();
+        for (const paneId of paneIds) {
+            if (await paneExists(pi, paneId)) await killPane(pi, paneId);
+        }
+        if (stateFile) removeDaemonState(stateFile);
+    });
+}

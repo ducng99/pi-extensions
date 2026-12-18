@@ -10,6 +10,7 @@ import os from "os";
 import path from "path";
 
 import { PERMISSION_PROXY_FLAG } from "../shared/permission-proxy/index";
+import { getPiInvocation } from "../shared/pi-invocation/index";
 import type { AgentConfig, BackgroundTaskInfo, Message, SingleResult, UsageStats } from "./types";
 
 let doSpawn: typeof spawn = spawn;
@@ -27,22 +28,6 @@ export function setSpawnForTests(fn: typeof spawn): void {
 // Background tasks are kept in a weak registry so we can clean up old temp
 // directories when the process stays alive long enough.
 const backgroundTaskRegistry = new Map<string, BackgroundTaskInfo>();
-
-export function getPiInvocation(args: string[]): { command: string; args: string[] } {
-    const currentScript = process.argv[1];
-    const isBunVirtualScript = currentScript?.startsWith("/$bunfs/root/");
-    if (currentScript && !isBunVirtualScript && fs.existsSync(currentScript)) {
-        return { command: process.execPath, args: [currentScript, ...args] };
-    }
-
-    const execName = path.basename(process.execPath).toLowerCase();
-    const isGenericRuntime = /^(node|bun)(\.exe)?$/.test(execName);
-    if (!isGenericRuntime) {
-        return { command: process.execPath, args };
-    }
-
-    return { command: "pi", args };
-}
 
 async function writePromptToTempFile(agentName: string, prompt: string): Promise<{ dir: string; filePath: string }> {
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-subagent-"));
