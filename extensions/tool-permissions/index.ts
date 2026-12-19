@@ -253,12 +253,7 @@ export default function (pi: ExtensionAPI) {
                     options,
                 });
             }, {
-                overlay: true,
-                overlayOptions: {
-                    row: "100%",
-                    width: "100%",
-                    margin: { top: 1, bottom: 1 },
-                },
+                blocked: { kind: "permission", message: promptTitle },
             }));
 
             if (customResult !== undefined) {

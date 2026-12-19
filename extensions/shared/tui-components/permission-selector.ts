@@ -41,7 +41,7 @@ const DEFAULT_OPTIONS: PermissionSelectorOption[] = [
  * question, scroll hint, and hints. The per-instance option count is added
  * separately when sizing the title window. */
 const FIXED_PANEL_LINES = 9;
-/** Rows reserved for overlay margins and the scroll hint line. */
+/** Rows reserved for margins and the scroll hint line. */
 const RESERVED_ROWS = 3;
 
 /**
@@ -51,8 +51,7 @@ const RESERVED_ROWS = 3;
  * The panel is rendered flat (custom components are layout leaves), so the
  * title window is scrolled manually: mouse wheel via `handleMouse` (pi's TUI
  * parses raw wheel sequences and dispatches normalized events), PageUp/PageDown
- * and Home/End via `handleInput` when the component is shown as a focused
- * overlay — render it with `ui.custom(..., { overlay: true })`.
+ * and Home/End via `handleInput`.
  */
 export class PermissionSelector extends Container {
     private selectedIndex = 0;
