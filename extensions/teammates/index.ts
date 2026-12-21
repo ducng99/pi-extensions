@@ -69,6 +69,33 @@ export default function teammatesExtension(pi: ExtensionAPI) {
 
     let pendingCompaction: { from: string; queueMessage: () => void } | undefined;
     let compacting = false;
+    let ownCompaction = false;
+    let deferredAfterCompaction: (() => void)[] = [];
+    let compactionEndTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const sendIncoming = (from: string, to: string, content: string) => {
+        void pi.sendMessage<TeammateMessageDetails>({
+            customType: MESSAGE_TYPE,
+            content: formatIncoming(from, content),
+            display: true,
+            details: { from, to },
+        }, { triggerTurn: true, deliverAs: "steer" });
+    };
+
+    const flushDeferredMessages = () => {
+        if (compacting || !latestCtx) return;
+        const pending = deferredAfterCompaction;
+        deferredAfterCompaction = [];
+        for (const send of pending) send();
+    };
+
+    const finishCompaction = (from: string, queueMessage: () => void, error?: Error) => {
+        ownCompaction = false;
+        compacting = false;
+        if (error) postStatus(`Compaction before message from "${from}" failed: ${error.message}`);
+        queueMessage();
+        flushDeferredMessages();
+    };
 
     const startCompaction = (from: string, queueMessage: () => void) => {
         const ctx = latestCtx;
@@ -77,16 +104,10 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             return;
         }
         compacting = true;
+        ownCompaction = true;
         ctx.compact({
-            onComplete: () => {
-                compacting = false;
-                queueMessage();
-            },
-            onError: (error) => {
-                compacting = false;
-                postStatus(`Compaction before message from "${from}" failed: ${error.message}`);
-                queueMessage();
-            },
+            onComplete: () => finishCompaction(from, queueMessage),
+            onError: error => finishCompaction(from, queueMessage, error),
         });
     };
 
@@ -97,21 +118,44 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         startCompaction(next.from, next.queueMessage);
     };
 
+    const waitForManualCompactionEnd = () => {
+        if (compactionEndTimer) return;
+        const attempt = () => {
+            compactionEndTimer = undefined;
+            const ctx = latestCtx;
+            if (!ctx) {
+                compacting = false;
+                return;
+            }
+            if (!ctx.isIdle()) {
+                compactionEndTimer = setTimeout(attempt, 10);
+                return;
+            }
+            compacting = false;
+            flushDeferredMessages();
+            flushPendingCompactions();
+        };
+        compactionEndTimer = setTimeout(attempt, 0);
+    };
+
     const deliverIncoming = (from: string, to: string, content: string, compact = false) => {
         const queueMessage = () => {
-            void pi.sendMessage<TeammateMessageDetails>({
-                customType: MESSAGE_TYPE,
-                content: formatIncoming(from, content),
-                display: true,
-                details: { from, to },
-            }, { triggerTurn: true, deliverAs: "steer" });
+            if (compacting) {
+                deferredAfterCompaction.push(() => sendIncoming(from, to, content));
+                return;
+            }
+            sendIncoming(from, to, content);
         };
         const ctx = latestCtx;
         if (!compact || !ctx) {
             queueMessage();
             return;
         }
-        if (!ctx.isIdle() || compacting) {
+        if (compacting) {
+            queueMessage();
+            return;
+        }
+        if (!ctx.isIdle()) {
             if (pendingCompaction) queueMessage();
             else pendingCompaction = { from, queueMessage };
             return;
@@ -443,18 +487,57 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         );
     });
 
+    pi.on("session_before_compact", () => {
+        compacting = true;
+        if (pendingCompaction) {
+            const pending = pendingCompaction;
+            pendingCompaction = undefined;
+            deferredAfterCompaction.push(pending.queueMessage);
+        }
+    });
+
+    pi.on("session_compact", (event) => {
+        if (ownCompaction) return;
+        if (event.reason === "manual") {
+            waitForManualCompactionEnd();
+            return;
+        }
+        compacting = false;
+        flushDeferredMessages();
+        flushPendingCompactions();
+    });
+
+    pi.on("session_compact_failed", (event) => {
+        if (ownCompaction) return;
+        if (event.reason === "manual") {
+            waitForManualCompactionEnd();
+            return;
+        }
+        compacting = false;
+        flushDeferredMessages();
+        flushPendingCompactions();
+    });
+
     pi.on("turn_end", () => {
         flushPendingCompactions();
+        flushDeferredMessages();
     });
 
     pi.on("agent_settled", () => {
         flushPendingCompactions();
+        flushDeferredMessages();
     });
 
     pi.on("session_shutdown", async (event) => {
         latestCtx = undefined;
         pendingCompaction = undefined;
         compacting = false;
+        ownCompaction = false;
+        deferredAfterCompaction = [];
+        if (compactionEndTimer) {
+            clearTimeout(compactionEndTimer);
+            compactionEndTimer = undefined;
+        }
         if (client) {
             if (event.reason === "quit") client.close();
             else client.closeForReload();
