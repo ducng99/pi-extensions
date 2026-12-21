@@ -50,7 +50,7 @@ Usage notes:
 - For GitHub URLs, prefer using the gh CLI via Bash instead (e.g., gh pr view, gh issue view, gh api).
         `.trim(),
         promptGuidelines: [
-            "Use webfetch when you need the summarized content of a specific URL.",
+            "Use webfetch when you need content of a specific URL.",
         ],
         parameters: WebFetchParams,
 
@@ -93,9 +93,9 @@ Usage notes:
 
                 try {
                     const result = await scrapeUrl(apiUrl, apiKey, params.url, params.prompt, controller.signal);
-                    text = result.answer ?? result.markdown;
+                    text = result.answer || result.markdown;
                     title = result.title;
-                    finalUrl = result.url ?? params.url;
+                    finalUrl = result.url || params.url;
                     status = result.status;
                     fromCache = false;
                     // Cache the markdown so later plain fetches of the same URL skip the network.

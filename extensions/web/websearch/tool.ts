@@ -12,7 +12,7 @@ import { WebSearchParams } from "./schema";
 import { webSearch, type WebSearchResponse } from "./search";
 
 function formatResults(data: WebSearchResponse): string {
-    const lines = data.results.map((r, i) => {
+    const lines = data.results.map((r) => {
         const title = r.title || "(no title)";
 
         let contentSection = "";
@@ -22,15 +22,10 @@ function formatResults(data: WebSearchResponse): string {
             if (truncatedContent.truncated) {
                 content = truncatedContent.content + " ...(truncated, fetch the URL using webfetch to get full content)";
             }
-            contentSection = `\nContent:\n\`\`\`\n${content}\n\`\`\``;
+            contentSection = "Content:\n```\n" + content + "\n```";
         }
 
-        return `
-## Result ${i + 1}
-
-Title: ${title}
-URL: ${r.url}${contentSection}
-`.trim();
+        return `Title: ${title}\nURL: ${r.url}\n${contentSection}`.trimEnd();
     });
 
     return lines.length > 0 ? lines.join("\n\n---\n\n") : "No results found.";
