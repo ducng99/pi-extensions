@@ -6,10 +6,10 @@ import { parseClaudePerms } from "../permission-parsing";
 import { classifyToolCall, loadClassifier } from "./llm";
 
 const fakeModel = {
-    id: "fast",
-    name: "Fast",
+    id: "claude-haiku-5-5",
+    name: "Claude Haiku 5.5",
     api: "openai-completions",
-    provider: "aimachine",
+    provider: "claude-code",
     baseUrl: "http://classifier.test/v1",
     reasoning: false,
     input: ["text"],
@@ -24,7 +24,7 @@ function assistantReply(text: string, stopReason: AssistantMessage["stopReason"]
         content: text ? [{ type: "text", text }] : [],
         api: "openai-completions",
         provider: "aimachine",
-        model: "fast",
+        model: "claude-haiku-5-5",
         usage: {
             input: 0,
             output: 0,
@@ -85,10 +85,11 @@ describe("llm classifier", () => {
         });
 
         expect(result.decision).toBe("allow");
-        expect(result.reason).toContain("label=allow");
+        expect(result.reason).toBe("Auto mode LLM (label=allow)");
 
         const system = capturedContext!.systemPrompt!;
-        expect(system).toContain("{\"label\": \"allow\" | \"ask\" | \"deny\"}");
+        expect(system).toContain("{\"label\": \"allow\" | \"ask\" | \"deny\", \"reason\": \"<one short plain-text sentence>\"}");
+        expect(system).toContain("plain-text sentence");
 
         const message = capturedContext!.messages[0]!;
         expect(message.role).toBe("user");
@@ -144,9 +145,24 @@ describe("llm classifier", () => {
     });
 
     test("labels are mapped case-insensitively", async () => {
-        replyText = "{\"label\":\" DENY \"}";
+        replyText = "{\"label\":\" DENY \",\"reason\":\"Recursive delete of root is destructive.\"}";
         const result = await classifyToolCall("bash", { command: "rm -rf /" });
         expect(result.decision).toBe("deny");
+        expect(result.reason).toBe("Recursive delete of root is destructive.");
+    });
+
+    test("ask and deny use the model reason", async () => {
+        replyText = "{\"label\":\"ask\",\"reason\":\"Installing a package needs user approval.\"}";
+        const result = await classifyToolCall("bash", { command: "npm i left-pad" });
+        expect(result.decision).toBe("ask");
+        expect(result.reason).toBe("Installing a package needs user approval.");
+    });
+
+    test("missing reason on ask and deny falls back to the label summary", async () => {
+        replyText = "{\"label\":\"ask\"}";
+        const result = await classifyToolCall("bash", { command: "ls" });
+        expect(result.decision).toBe("ask");
+        expect(result.reason).toBe("Auto mode LLM (label=ask)");
     });
 
     test("malformed model output fails closed to ask", async () => {
@@ -174,6 +190,6 @@ describe("llm classifier", () => {
         modelAvailable = false;
         const result = await classifyToolCall("bash", { command: "ls" });
         expect(result.decision).toBe("ask");
-        expect(result.reason).toContain("aimachine/fast");
+        expect(result.reason).toContain("claude-code/claude-haiku-5-5");
     });
 });

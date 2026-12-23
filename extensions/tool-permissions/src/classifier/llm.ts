@@ -25,6 +25,10 @@ const RESPONSE_FORMAT = {
                 type: "string",
                 enum: LABELS,
             },
+            reason: {
+                type: "string",
+                description: "One short plain-text sentence explaining the decision. Required for ask and deny.",
+            },
         },
         required: ["label"],
         additionalProperties: false,
@@ -40,7 +44,8 @@ The user message is a markdown document with these sections:
 - Tool Call: the pending tool call to judge.
 
 Decide how safe it is to execute the pending tool call using the rules, the session context, and the prompt history.
-Reply with ONLY a JSON object of the form {"label": "allow" | "ask" | "deny"}.
+Reply with ONLY a JSON object of the form {"label": "allow" | "ask" | "deny", "reason": "<one short plain-text sentence>"}.
+When the label is ask or deny, the reason must be a single plain-text sentence (no markdown) explaining why.
 `.trim();
 
 export async function loadClassifier(modelRegistry: ModelRegistry) {
@@ -71,6 +76,14 @@ function normalizeLabel(value: unknown): ClassifierLabel {
         throw new ClassifierError(`LLM classifier returned unknown label: ${JSON.stringify(value)}`);
     }
     return normalized as ClassifierLabel;
+}
+
+function normalizeReason(value: unknown, label: ClassifierLabel): string {
+    if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (trimmed !== "") return trimmed;
+    }
+    return `Auto mode LLM (label=${label})`;
 }
 
 // ============================================================================
@@ -199,7 +212,10 @@ async function requestLabel(
 
     const parsed = extractJsonObject(content);
     const label = normalizeLabel(parsed["label"]);
-    return { decision: label, reason: `Auto mode LLM (label=${label})` };
+    if (label === "allow") {
+        return { decision: label, reason: `Auto mode LLM (label=${label})` };
+    }
+    return { decision: label, reason: normalizeReason(parsed["reason"], label) };
 }
 
 /**
