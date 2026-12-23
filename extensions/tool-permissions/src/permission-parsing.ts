@@ -32,11 +32,47 @@ function expandTildeInPattern(pattern: string): string {
     return pattern;
 }
 
+export interface AutoModeSettings {
+    environment?: string[];
+    allow?: string[];
+    softDeny?: string[];
+    hardDeny?: string[];
+}
+
 export interface ParsedPermissions {
     allow: PermissionRule[];
     ask: PermissionRule[];
     deny: PermissionRule[];
     additionalDirectories?: string[];
+    autoMode?: AutoModeSettings;
+}
+
+function parseAutoModeList(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const entries: string[] = [];
+    for (const entry of value) {
+        if (typeof entry !== "string") continue;
+        const trimmed = entry.trim();
+        if (!trimmed) continue;
+        entries.push(trimmed);
+    }
+    return entries;
+}
+
+function parseAutoModeSettings(config: Record<string, unknown>): AutoModeSettings | undefined {
+    const autoMode = config.autoMode;
+    if (!autoMode || typeof autoMode !== "object" || Array.isArray(autoMode)) return undefined;
+    const record = autoMode as Record<string, unknown>;
+    const settings: AutoModeSettings = {};
+    const environment = parseAutoModeList(record.environment);
+    const allow = parseAutoModeList(record.allow);
+    const softDeny = parseAutoModeList(record.soft_deny);
+    const hardDeny = parseAutoModeList(record.hard_deny);
+    if (environment !== undefined) settings.environment = environment;
+    if (allow !== undefined) settings.allow = allow;
+    if (softDeny !== undefined) settings.softDeny = softDeny;
+    if (hardDeny !== undefined) settings.hardDeny = hardDeny;
+    return Object.keys(settings).length > 0 ? settings : undefined;
 }
 
 export function parseClaudePermissionString(entry: string): { tool: string | null; pattern: string } {
@@ -94,6 +130,9 @@ export function parseClaudePerms(content: string): ParsedPermissions {
     catch {
         return result;
     }
+
+    const autoMode = parseAutoModeSettings(config);
+    if (autoMode) result.autoMode = autoMode;
 
     const perms = config?.permissions;
     if (!perms || typeof perms !== "object") return result;

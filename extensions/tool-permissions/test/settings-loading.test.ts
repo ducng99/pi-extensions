@@ -5,7 +5,7 @@ import * as path from "path";
 
 import { parseClaudePerms } from "../src/permission-parsing";
 import type { ExecFn } from "../src/session-context";
-import { collectAllSettings, setRemoteSession } from "../src/settings-loading";
+import { collectAllSettings, mergePermissions, setRemoteSession } from "../src/settings-loading";
 
 function writeFile(filePath: string, content: string) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -71,6 +71,43 @@ describe("collectAllSettings", () => {
         finally {
             setRemoteSession(null);
         }
+    });
+});
+
+describe("autoMode settings", () => {
+    test("parses autoMode lists including the defaults sentinel", () => {
+        const parsed = parseClaudePerms(JSON.stringify({
+            autoMode: {
+                environment: ["$defaults", "Organization: ABC"],
+                allow: ["$defaults", "install ABC packages"],
+                soft_deny: ["upload artifacts"],
+                hard_deny: ["send data externally"],
+            },
+        }));
+
+        expect(parsed.autoMode).toEqual({
+            environment: ["$defaults", "Organization: ABC"],
+            allow: ["$defaults", "install ABC packages"],
+            softDeny: ["upload artifacts"],
+            hardDeny: ["send data externally"],
+        });
+    });
+
+    test("merges autoMode settings across files without duplicates", () => {
+        const merged = mergePermissions([
+            parseClaudePerms(JSON.stringify({
+                autoMode: { environment: ["$defaults", "Organization: ABC"], allow: ["$defaults", "install ABC packages"] },
+            })),
+            parseClaudePerms(JSON.stringify({
+                autoMode: { environment: ["Organization: ABC", "Trusted domain: abc.com"], soft_deny: ["upload artifacts"] },
+            })),
+        ]);
+
+        expect(merged.autoMode).toEqual({
+            environment: ["$defaults", "Organization: ABC", "Trusted domain: abc.com"],
+            allow: ["$defaults", "install ABC packages"],
+            softDeny: ["upload artifacts"],
+        });
     });
 });
 

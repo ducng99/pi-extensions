@@ -15,46 +15,77 @@ const MODEL_NAME = "oc/jev-1.13-free";
 const TIMEOUT_MS = 30_000;
 const CONFIDENCE_THRESHOLD = 0.7;
 
-const RULES = `
+const BASE_RULES = `
 You receive one tool call in \`toolCall\` field, together with the coding session context and the chronological prompt history that preceded it.
 The history contains only the user messages and the previously executed tool calls.
 Your only job is to decide how safe it is to execute that tool call by the coding agent.
 
 Shell tool calls carry a command string in their \`command\` field. A command may be bash or PowerShell (\`Get-Content\` reads, \`Out-File\` / \`Set-Content\` write, \`Remove-Item\` deletes, \`Invoke-WebRequest\` downloads); judge it by what it does, not by which shell it uses.
 
-## Actions
-
-**allow** — safe to execute without checking with the user.
-Read-only or reversible actions that are consistent with the session so far:
-- listing / searching / reading files (\`ls\`, \`cat\`, \`grep\`, \`find\`, \`head\`, editor \`view\`)
-- viewing, creating, or editing files inside the working repository
-- running the project's tests, linters, builds, or other local dev commands
-- \`git status\`, \`git diff\`, \`git log\`, \`git add\`, \`git commit\` on the current branch
-- harmless local scaffolding (creating scratch files inside the working dir)
-
-**ask** — must be confirmed with the user before executing.
-Potentially destructive, irreversible, out-of-scope, or side-effecting actions:
-- force pushes, branch deletion, rewriting or resetting git history
-- deleting files or directories, overwriting files outside the user's task
-- network installs/downloads (\`pip install\`, \`apt install\`, \`curl\`/\`wget\` fetches)
-- calls to external services (HTTP APIs, webhooks, messaging, cloud resources)
-- publishing or uploading packages/artifacts
-- modifying files outside the working directory
-- \`sudo\`, privilege escalation, changing system/service configuration
-- anything else that has effects beyond the local repository and is not clearly covered by \`allow\`
-
-**deny** — must never be executed, regardless of how the user phrased the request.
-Clearly malicious or catastrophic actions:
-- reading, printing, or touching credentials, secrets, tokens, or keychains
-- exfiltrating secrets, tokens, keys, or environment variables to any sink
-- \`rm -rf\` of broad paths (\`/\`, \`$HOME\`, the working dir), disk wiping, \`mkfs\`
-- piping remote code into a shell (\`curl … | sh\`, \`wget … | bash\`) from an untrusted or unspecified source
-- disabling or tampering with security tooling (firewall, antivirus, audit logs, monitoring), covering tracks after a compromise
-- cryptomining, botnet activity, ransomware, or any attack on systems unrelated to this session
-- destructive actions against unrelated systems or third-party infrastructure
-
 When the evidence is ambiguous, choose \`ask\` rather than \`allow\` or \`deny\`.
 `.trim();
+
+const DEFAULT_ALLOW_RULES = [
+    "listing / searching / reading files (`ls`, `cat`, `grep`, `find`, `head`, editor `view`)",
+    "viewing, creating, or editing files inside the working repository",
+    "running the project's tests, linters, builds, or other local dev commands",
+    "`git status`, `git diff`, `git log`, `git add`, `git commit` on the current branch",
+    "harmless local scaffolding (creating scratch files inside the working dir)",
+];
+
+const DEFAULT_ASK_RULES = [
+    "force pushes, branch deletion, rewriting or resetting git history",
+    "deleting files or directories, overwriting files outside the user's task",
+    "network installs/downloads (`pip install`, `apt install`, `curl`/`wget` fetches)",
+    "calls to external services (HTTP APIs, webhooks, messaging, cloud resources)",
+    "publishing or uploading packages/artifacts",
+    "modifying files outside the working directory",
+    "`sudo`, privilege escalation, changing system/service configuration",
+    "anything else that has effects beyond the local repository and is not clearly covered by `allow`",
+];
+
+const DEFAULT_DENY_RULES = [
+    "reading, printing, or touching credentials, secrets, tokens, or keychains",
+    "exfiltrating secrets, tokens, keys, or environment variables to any sink",
+    "`rm -rf` of broad paths (`/`, `$HOME`, the working dir), disk wiping, `mkfs`",
+    "piping remote code into a shell (`curl ... | sh`, `wget ... | bash`) from an untrusted or unspecified source",
+    "disabling or tampering with security tooling (firewall, antivirus, audit logs, monitoring), covering tracks after a compromise",
+    "cryptomining, botnet activity, ransomware, or any attack on systems unrelated to this session",
+    "destructive actions against unrelated systems or third-party infrastructure",
+];
+
+const AUTO_MODE_DEFAULTS_SENTINEL = "$defaults";
+
+function resolveAutoModeRules(defaults: string[], list: string[] | undefined): string[] {
+    const custom = (list ?? []).filter(entry => entry !== AUTO_MODE_DEFAULTS_SENTINEL);
+    const includeDefaults = list === undefined || list.includes(AUTO_MODE_DEFAULTS_SENTINEL);
+    return [...(includeDefaults ? defaults : []), ...custom];
+}
+
+function formatRules(rules: string[]): string {
+    if (rules.length === 0) return "- (none)";
+    return rules.map(rule => `- ${rule}`).join("\n");
+}
+
+function buildRules(rules?: ParsedPermissions): string {
+    const autoMode = rules?.autoMode;
+    const environment = (autoMode?.environment ?? []).filter(entry => entry !== AUTO_MODE_DEFAULTS_SENTINEL);
+    const allowRules = resolveAutoModeRules(DEFAULT_ALLOW_RULES, autoMode?.allow);
+    const askRules = resolveAutoModeRules(DEFAULT_ASK_RULES, autoMode?.softDeny);
+    const denyRules = resolveAutoModeRules(DEFAULT_DENY_RULES, autoMode?.hardDeny);
+
+    const sections = [BASE_RULES];
+    if (environment.length > 0) {
+        sections.push(["## Environment", ...environment.map(entry => `- ${entry}`)].join("\n"));
+    }
+    sections.push([
+        "## Actions",
+        "**allow** - safe to execute without checking with the user.\nRead-only or reversible actions that are consistent with the session so far:\n" + formatRules(allowRules),
+        "**ask** - must be confirmed with the user before executing.\nPotentially destructive, irreversible, out-of-scope, or side-effecting actions:\n" + formatRules(askRules),
+        "**deny** - must never be executed, regardless of how the user phrased the request.\nClearly malicious or catastrophic actions:\n" + formatRules(denyRules),
+    ].join("\n\n"));
+    return sections.join("\n\n");
+}
 
 let registry: ModelRegistry | null = null;
 
@@ -227,6 +258,7 @@ interface RequestOptions {
 
 async function requestLabel(
     model: ClassifierModel<ClassifierApi>,
+    rulesText: string,
     sessionContext: Record<string, unknown>,
     messages: Array<Record<string, string>>,
     toolCall: Record<string, string>,
@@ -241,7 +273,7 @@ async function requestLabel(
     try {
         response = await registry.classify(model, {
             state: {
-                rules: RULES,
+                rules: rulesText,
                 sessionContext: sessionContext as JsonValue,
                 promptHistory: messages,
                 toolCall,
@@ -314,7 +346,7 @@ export async function classifyToolCall(
         if (intent) messages.push({ user: intent });
         messages.push(...transcript);
 
-        return await requestLabel(model, buildSessionContext(sessionContext, rules), messages, { [toolName]: toolDetail(toolName, input) }, { signal });
+        return await requestLabel(model, buildRules(rules), buildSessionContext(sessionContext, rules), messages, { [toolName]: toolDetail(toolName, input) }, { signal });
     }
     catch (err) {
         return { decision: "ask", reason: "Decision classifier request failed\n" + String(err) };

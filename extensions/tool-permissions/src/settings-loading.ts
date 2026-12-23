@@ -29,6 +29,21 @@ function loadJsonFile(path: string): LoadedSettings | null {
     }
 }
 
+function appendAutoMode(target: ParsedPermissions, source: ParsedPermissions): void {
+    if (!source.autoMode) return;
+    const autoMode = target.autoMode ?? {};
+    for (const key of ["environment", "allow", "softDeny", "hardDeny"] as const) {
+        const sourceList = source.autoMode[key];
+        if (sourceList === undefined) continue;
+        const targetList = autoMode[key] ?? [];
+        for (const entry of sourceList) {
+            if (!targetList.includes(entry)) targetList.push(entry);
+        }
+        autoMode[key] = targetList;
+    }
+    target.autoMode = autoMode;
+}
+
 // ============================================================================
 // Remote session (set by the remote extension via the event bus)
 // ============================================================================
@@ -90,6 +105,7 @@ async function loadRemoteProjectSettings(): Promise<ParsedPermissions | null> {
         if (parsed.additionalDirectories) {
             merged.additionalDirectories!.push(...parsed.additionalDirectories);
         }
+        appendAutoMode(merged, parsed);
     }
     remoteSettingsCache = found ? merged : null;
     return remoteSettingsCache;
@@ -167,6 +183,7 @@ export function mergePermissions(allSettings: ParsedPermissions[]): ParsedPermis
         if (setting.additionalDirectories) {
             merged.additionalDirectories!.push(...setting.additionalDirectories);
         }
+        appendAutoMode(merged, setting);
     }
     return merged;
 }
