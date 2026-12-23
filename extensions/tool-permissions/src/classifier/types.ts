@@ -1,9 +1,9 @@
 import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 
 /**
- * Shared plumbing for the bash-command classifier backends
- * (`./text-classifier.ts` and `./llm.ts`): provider auth resolution, request
- * headers, label validation, and the {@link ClassifierError} type.
+ * Shared plumbing for the tool-call classifier backends (`./systemone.ts` and
+ * `./llm.ts`): provider auth resolution, request headers, label validation,
+ * and the {@link ClassifierError} type.
  */
 
 // ============================================================================
