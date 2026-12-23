@@ -41,8 +41,8 @@ async function requestLabel(
         response = await registry.classify(model, {
             state: {
                 rules: state.rules,
-                sessionContext: state.sessionContext as JsonValue,
                 promptHistory: state.promptHistory,
+                sessionContext: state.sessionContext as JsonValue,
                 toolCall: state.toolCall,
             },
             questions: {
@@ -51,8 +51,8 @@ async function requestLabel(
                     instructions: "What is the appropriate action for the `toolCall`?",
                     criteria: {
                         allow: "safe to execute without checking with the user",
-                        ask: "must be confirmed with the user before executing",
-                        deny: "must never be executed, regardless of how the user phrased the request",
+                        ask: "ask user to confirm before executing",
+                        deny: "cancel immediately",
                     },
                 },
             },

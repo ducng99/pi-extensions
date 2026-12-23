@@ -39,8 +39,8 @@ const SYSTEM_PROMPT = `
 You are a tool-call safety classifier for an autonomous coding agent.
 The user message is a markdown document with these sections:
 - Rules: the policy that defines the allow / ask / deny actions.
-- Session Context: the session permission rules, working directory, git remote, touched files, and git status.
 - Prompt History: the chronological transcript of user messages and previously executed tool calls.
+- Session Context: the session permission rules, working directory, git remote, touched files, and git status.
 - Tool Call: the pending tool call to judge.
 
 Decide how safe it is to execute the pending tool call using the rules, the session context, and the prompt history.
@@ -152,8 +152,8 @@ function renderPromptHistory(history: Array<Record<string, string>>): string {
 function renderState(state: ClassifierState): string {
     return [
         `# Rules\n\n${state.rules}`,
-        `# Session Context\n\n${renderSessionContext(state.sessionContext)}`,
         `# Prompt History\n\n${renderPromptHistory(state.promptHistory)}`,
+        `# Session Context\n\n${renderSessionContext(state.sessionContext)}`,
         `# Tool Call\n\n${renderPromptHistory([state.toolCall])}`,
     ].join("\n\n");
 }
