@@ -1,17 +1,13 @@
-import type { ModelRegistry, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 
 import type { PermissionDecision } from "../permission-check";
-import type { ParsedPermissions } from "../permission-parsing";
-import type { ClassifierSessionContext } from "../session-context";
 import { classifyToolCall as classifyWithLLM } from "./llm";
-import { type ContextFile, setRegistry } from "./shared";
+import { type ClassifierCallExtra, type ContextFile, setRegistry } from "./shared";
 import { classifyToolCall as classifyWithSystemOne } from "./systemone";
 
-export type { ContextFile };
+export type { ClassifierCallExtra, ContextFile };
 
 type ClassifierBackend = "systemone" | "llm";
-
-const CLASSIFIER_BACKEND: ClassifierBackend = "systemone";
 
 export async function loadClassifier(modelRegistry: ModelRegistry) {
     return setRegistry(modelRegistry);
@@ -20,18 +16,16 @@ export async function loadClassifier(modelRegistry: ModelRegistry) {
 export async function classifyToolCall(
     toolName: string,
     input: Record<string, unknown>,
-    signal?: AbortSignal,
-    sessionContext?: ClassifierSessionContext,
-    entries?: SessionEntry[],
-    rules?: ParsedPermissions,
-    intentFiles?: ContextFile[],
+    extra: ClassifierCallExtra = {},
 ): Promise<PermissionDecision> {
-    switch (CLASSIFIER_BACKEND) {
+    const backend: ClassifierBackend = extra.ctx?.model?.provider === "claude-code" ? "llm" : "systemone";
+
+    switch (backend) {
         case "systemone":
-            return classifyWithSystemOne(toolName, input, signal, sessionContext, entries, rules, intentFiles);
+            return classifyWithSystemOne(toolName, input, extra);
         case "llm":
-            return classifyWithLLM(toolName, input, signal, sessionContext, entries, rules, intentFiles);
+            return classifyWithLLM(toolName, input, extra);
         default:
-            throw new Error(`Unknown classifier backend: ${CLASSIFIER_BACKEND}`);
+            throw new Error(`Unknown classifier backend: ${backend}`);
     }
 }

@@ -79,14 +79,10 @@ describe("llm classifier", () => {
             },
         }));
 
-        const result = await classifyToolCall(
-            "bash",
-            { command: "ls" },
-            undefined,
-            { cwd: "/work", gitRemote: "github.com" },
-            undefined,
+        const result = await classifyToolCall("bash", { command: "ls" }, {
+            sessionContext: { cwd: "/work", gitRemote: "github.com" },
             rules,
-        );
+        });
 
         expect(result.decision).toBe("allow");
         expect(result.reason).toContain("label=allow");
@@ -129,17 +125,14 @@ describe("llm classifier", () => {
         const entries = [
             { type: "message", message: { role: "user", content: "clean up" } },
             { type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "bash", arguments: { command: "ls -la" } }] } },
-        ] as unknown as Parameters<typeof classifyToolCall>[4];
+        ] as unknown as NonNullable<Parameters<typeof classifyToolCall>[2]>["entries"];
 
-        await classifyToolCall(
-            "bash",
-            { command: "rm -rf build" },
-            undefined,
-            { cwd: "/work", gitStatus: " M src/a.ts" },
+        await classifyToolCall("bash", { command: "rm -rf build" }, {
+            sessionContext: { cwd: "/work", gitStatus: " M src/a.ts" },
             entries,
             rules,
-            [{ path: "/work/AGENTS.md", content: "Be careful." }],
-        );
+            intentFiles: [{ path: "/work/AGENTS.md", content: "Be careful." }],
+        });
 
         const content = capturedContext!.messages[0]!.content as string;
         expect(content).toContain("## Permission Rules\nallow:\n- bash: git *\nask:\n- (none)\ndeny:\n- bash: curl *");

@@ -1,10 +1,8 @@
 import type { ClassifierApi, ClassifierChoiceAnswer, ClassifierModel, ClassifierResult, JsonValue } from "@earendil-works/pi-ai";
-import type { ModelRegistry, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 
 import type { PermissionDecision } from "../permission-check";
-import type { ParsedPermissions } from "../permission-parsing";
-import type { ClassifierSessionContext } from "../session-context";
-import { buildClassifierState, type ClassifierState, type ContextFile, getRegistry, setRegistry } from "./shared";
+import { buildClassifierState, type ClassifierCallExtra, type ClassifierState, getRegistry, setRegistry } from "./shared";
 import { ClassifierError, type ClassifierLabel } from "./types";
 
 // ============================================================================
@@ -95,11 +93,7 @@ async function requestLabel(
 export async function classifyToolCall(
     toolName: string,
     input: Record<string, unknown>,
-    signal?: AbortSignal,
-    sessionContext?: ClassifierSessionContext,
-    entries?: SessionEntry[],
-    rules?: ParsedPermissions,
-    intentFiles: ContextFile[] = [],
+    extra: ClassifierCallExtra = {},
 ): Promise<PermissionDecision> {
     try {
         const registry = getRegistry();
@@ -108,8 +102,8 @@ export async function classifyToolCall(
             throw new ClassifierError(`Decision classifier model ${PROVIDER}/${MODEL_NAME} not found in the model registry`);
         }
 
-        const state = buildClassifierState(toolName, input, sessionContext, entries, rules, intentFiles);
-        return await requestLabel(model, state, { signal });
+        const state = buildClassifierState(toolName, input, extra.sessionContext, extra.entries, extra.rules, extra.intentFiles);
+        return await requestLabel(model, state, { signal: extra.signal });
     }
     catch (err) {
         return { decision: "ask", reason: "Decision classifier request failed\n" + String(err) };

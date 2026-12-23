@@ -1,4 +1,4 @@
-import type { ModelRegistry, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext, ModelRegistry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { truncateHead } from "@earendil-works/pi-coding-agent";
 
 import type { ParsedPermissions } from "../permission-parsing";
@@ -103,6 +103,16 @@ export function getRegistry(): ModelRegistry {
 export interface ContextFile {
     path: string;
     content: string;
+}
+
+/** Optional inputs for a classifier call. */
+export interface ClassifierCallExtra {
+    ctx?: ExtensionContext;
+    signal?: AbortSignal;
+    sessionContext?: ClassifierSessionContext;
+    entries?: SessionEntry[];
+    rules?: ParsedPermissions;
+    intentFiles?: ContextFile[];
 }
 
 /**

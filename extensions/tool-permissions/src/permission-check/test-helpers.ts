@@ -10,10 +10,10 @@ import type { PermissionDecision } from "./types";
  * module and permission-check's live bindings pick up the replacement.
  */
 export const classifyMock = mock(
-    async (toolName: string, input?: Record<string, unknown>, signal?: AbortSignal): Promise<PermissionDecision> => {
+    async (toolName: string, input?: Record<string, unknown>, extra?: { signal?: AbortSignal }): Promise<PermissionDecision> => {
         // Fail loudly if a test triggers classification without opting in via
         // `mockImplementation` (only the mode-fallback suites opt in).
-        throw new Error(`Unexpected classifier call: ${toolName}${signal ? " (with signal)" : ""}`);
+        throw new Error(`Unexpected classifier call: ${toolName}${extra?.signal ? " (with signal)" : ""}`);
     },
 );
 

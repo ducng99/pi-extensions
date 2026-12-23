@@ -38,14 +38,10 @@ describe("systemone autoMode settings", () => {
             },
         }));
 
-        const result = await classifyToolCall(
-            "bash",
-            { command: "ls" },
-            undefined,
-            { cwd: "/work" },
-            undefined,
+        const result = await classifyToolCall("bash", { command: "ls" }, {
+            sessionContext: { cwd: "/work" },
             rules,
-        );
+        });
 
         expect(result.decision).toBe("allow");
         const rulesText = capturedState?.rules as string;

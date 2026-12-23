@@ -203,6 +203,7 @@ export default function (pi: ExtensionAPI) {
             options.getEntries,
             path => sessionAllowlist.allowsOutOfBoundsPath(path),
             options.contextFiles,
+            ctx,
         );
 
         if (decision.decision === "deny") {

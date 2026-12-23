@@ -1,3 +1,5 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
 import { classifyToolCall, type ContextFile } from "../classifier";
 import type { ParsedPermissions } from "../permission-parsing";
 import type { ClassifierSessionContext } from "../session-context";
@@ -119,6 +121,7 @@ export async function checkShellPermission(
     sessionEntriesProvider?: SessionEntriesProvider,
     isSessionAllowed?: (path: string) => boolean,
     intentFiles?: ContextFile[],
+    ctx?: ExtensionContext,
 ): Promise<PermissionDecision> {
     const cmd = input.command;
     if (typeof cmd !== "string") return { decision: "ask" };
@@ -257,7 +260,14 @@ export async function checkShellPermission(
         if (mode === "allow") return { decision: "allow" };
         if (mode === "auto") {
             return await resolveModeFallback(spec.toolName, input, mode, signal, async () =>
-                classifyToolCall(spec.toolName, input, signal, await getSessionCtx(), sessionEntriesProvider?.(), merged, intentFiles),
+                classifyToolCall(spec.toolName, input, {
+                    ctx,
+                    signal,
+                    sessionContext: await getSessionCtx(),
+                    entries: sessionEntriesProvider?.(),
+                    rules: merged,
+                    intentFiles,
+                }),
             );
         }
         return { decision: "ask", reason: shouldAllow.reason };

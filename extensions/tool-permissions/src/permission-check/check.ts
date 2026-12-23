@@ -1,3 +1,4 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { basename, isAbsolute, normalize, relative, resolve, sep } from "path";
 
 import { matchPattern } from "../../../shared/pattern-matching/index";
@@ -64,6 +65,7 @@ export async function checkPermission(
     sessionEntriesProvider?: SessionEntriesProvider,
     isSessionAllowed?: (path: string) => boolean,
     intentFiles?: ContextFile[],
+    ctx?: ExtensionContext,
 ): Promise<PermissionDecision> {
     // Shell tools (bash / powershell) get command-level parsing: each
     // sub-command is matched against `Bash(...)` rules and analyzed for paths.
@@ -72,7 +74,7 @@ export async function checkPermission(
         // Load the grammar on first use (idempotent). A load failure is not
         // fatal: the parse returns "error" and the command is asked.
         await shellSpec.ensureInitialized().catch(() => {});
-        return await checkShellPermission(shellSpec, input, merged, cwd, getMode, signal, sessionContextProvider, sessionEntriesProvider, isSessionAllowed, intentFiles);
+        return await checkShellPermission(shellSpec, input, merged, cwd, getMode, signal, sessionContextProvider, sessionEntriesProvider, isSessionAllowed, intentFiles, ctx);
     }
 
     // read/edit/write on .pi/.claude is always asked — these files control
@@ -93,15 +95,14 @@ export async function checkPermission(
         // (no matching rule) fall through to the mode fallback in automode/allow mode.
         if (mcpDecision === null) {
             return await resolveModeFallback(toolName, input, getMode?.() ?? "off", signal, async () =>
-                classifyToolCall(
-                    toolName,
-                    input,
+                classifyToolCall(toolName, input, {
+                    ctx,
                     signal,
-                    sessionContextProvider ? await sessionContextProvider() : undefined,
-                    sessionEntriesProvider?.(),
-                    merged,
+                    sessionContext: sessionContextProvider ? await sessionContextProvider() : undefined,
+                    entries: sessionEntriesProvider?.(),
+                    rules: merged,
                     intentFiles,
-                ));
+                }));
         }
         return mcpDecision;
     }
@@ -150,15 +151,14 @@ export async function checkPermission(
     const mode = getMode?.() ?? "off";
     if (mode !== "off") {
         return await resolveModeFallback(toolName, input, mode, signal, async () =>
-            classifyToolCall(
-                toolName,
-                input,
+            classifyToolCall(toolName, input, {
+                ctx,
                 signal,
-                sessionContextProvider ? await sessionContextProvider() : undefined,
-                sessionEntriesProvider?.(),
-                merged,
+                sessionContext: sessionContextProvider ? await sessionContextProvider() : undefined,
+                entries: sessionEntriesProvider?.(),
+                rules: merged,
                 intentFiles,
-            ));
+            }));
     }
 
     // 6. Default: ask

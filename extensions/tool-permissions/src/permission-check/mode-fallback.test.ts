@@ -186,7 +186,7 @@ describe("checkPermission: automode classifier integration", () => {
             () => "auto",
             controller.signal,
         );
-        expect(classifyMock.mock.calls[0]![2]).toBe(controller.signal);
+        expect(classifyMock.mock.calls[0]![2]?.signal).toBe(controller.signal);
     });
 
     test("automode on: complex command is classified with the full command string", async () => {

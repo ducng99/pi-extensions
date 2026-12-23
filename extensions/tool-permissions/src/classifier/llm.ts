@@ -1,18 +1,17 @@
 import type { Api, AssistantMessage, Context, Message, Model } from "@earendil-works/pi-ai";
-import type { ModelRegistry, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 
 import type { PermissionDecision } from "../permission-check";
-import type { ParsedPermissions, PermissionRule } from "../permission-parsing";
-import type { ClassifierSessionContext } from "../session-context";
-import { buildClassifierState, type ClassifierState, type ContextFile, getRegistry, setRegistry } from "./shared";
+import type { PermissionRule } from "../permission-parsing";
+import { buildClassifierState, type ClassifierCallExtra, type ClassifierState, getRegistry, setRegistry } from "./shared";
 import { ClassifierError, type ClassifierLabel } from "./types";
 
 // ============================================================================
 // Defaults
 // ============================================================================
 
-const PROVIDER = "aimachine";
-const MODEL_NAME = "fast";
+const PROVIDER = "claude-code";
+const MODEL_NAME = "claude-haiku-5-5";
 const TIMEOUT_MS = 30_000;
 
 const LABELS: ClassifierLabel[] = ["allow", "ask", "deny"];
@@ -35,10 +34,10 @@ const RESPONSE_FORMAT = {
 const SYSTEM_PROMPT = `
 You are a tool-call safety classifier for an autonomous coding agent.
 The user message is a markdown document with these sections:
-- \`# Rules\`: the policy that defines the allow / ask / deny actions.
-- \`# Session Context\`: the session permission rules, working directory, git remote, touched files, and git status.
-- \`# Prompt History\`: the chronological transcript of user messages and previously executed tool calls.
-- \`# Tool Call\`: the pending tool call to judge.
+- Rules: the policy that defines the allow / ask / deny actions.
+- Session Context: the session permission rules, working directory, git remote, touched files, and git status.
+- Prompt History: the chronological transcript of user messages and previously executed tool calls.
+- Tool Call: the pending tool call to judge.
 
 Decide how safe it is to execute the pending tool call using the rules, the session context, and the prompt history.
 Reply with ONLY a JSON object of the form {"label": "allow" | "ask" | "deny"}.
@@ -213,11 +212,7 @@ async function requestLabel(
 export async function classifyToolCall(
     toolName: string,
     input: Record<string, unknown>,
-    signal?: AbortSignal,
-    sessionContext?: ClassifierSessionContext,
-    entries?: SessionEntry[],
-    rules?: ParsedPermissions,
-    intentFiles: ContextFile[] = [],
+    extra: ClassifierCallExtra = {},
 ): Promise<PermissionDecision> {
     try {
         const registry = getRegistry();
@@ -226,8 +221,8 @@ export async function classifyToolCall(
             throw new ClassifierError(`LLM classifier model ${PROVIDER}/${MODEL_NAME} not found in the model registry`);
         }
 
-        const state = buildClassifierState(toolName, input, sessionContext, entries, rules, intentFiles);
-        return await requestLabel(model, state, { signal });
+        const state = buildClassifierState(toolName, input, extra.sessionContext, extra.entries, extra.rules, extra.intentFiles);
+        return await requestLabel(model, state, { signal: extra.signal });
     }
     catch (err) {
         return { decision: "ask", reason: "LLM classifier request failed\n" + String(err) };
