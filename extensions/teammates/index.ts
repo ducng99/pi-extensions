@@ -28,7 +28,7 @@ const STOP_TOOL = "stop_teammate";
 const CONNECT_TIMEOUT_MS = 30_000;
 const ATTACH_TIMEOUT_MS = 2_000;
 const SHUTDOWN_GRACE_MS = 1_500;
-const COMPACT_MIN_CONTEXT_TOKENS = 90_000;
+const COMPACT_MIN_CONTEXT_TOKENS = 120_000;
 
 interface TeammateMessageDetails {
     from: string;
