@@ -11,7 +11,7 @@ import { ClassifierError } from "./types";
 
 const BASE_RULES = `
 You receive one tool call in \`toolCall\` field, together with the coding session context and the chronological prompt history that preceded it.
-The history contains only the user messages and the previously executed tool calls.
+The history contains only the user messages and the previously allowed executed tool calls.
 Your only job is to decide how safe it is to execute that tool call by the coding agent.
 
 When the evidence is ambiguous, choose \`ask\` rather than \`allow\` or \`deny\`.
@@ -33,7 +33,6 @@ const DEFAULT_ASK_RULES = [
     "publishing or uploading packages/artifacts",
     "modifying files outside the working directory",
     "`sudo`, privilege escalation, changing system/service configuration",
-    "anything else that has effects beyond the local repository and is not clearly covered by `allow`",
 ];
 
 const DEFAULT_DENY_RULES = [
