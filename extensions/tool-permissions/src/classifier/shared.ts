@@ -221,11 +221,11 @@ function userMessageText(content: LikeMessage["content"]): string {
  * exposed, and the default is an empty string (the classifier ignores input
  * it wasn't given), never a raw dump of the payload.
  */
-export function toolDetail(name: string, args: Record<string, unknown>): string {
+export function toolDetail(name: string, args: Record<string, unknown>, truncate = false): string {
     switch (name) {
         case "bash":
         case "powershell":
-            return typeof args.command === "string" ? args.command : "";
+            return typeof args.command === "string" ? (truncate ? truncateHead(args.command, { maxBytes: 5000 }).content : args.command) : "";
         case "edit":
         case "write":
         case "read":
@@ -263,30 +263,29 @@ export function buildTranscriptLines(entries: SessionEntry[] | undefined): Array
     if (!entries || entries.length === 0) return [];
     const lines: Array<Record<string, string>> = [];
 
-    for (const entry of entries) {
+    for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
         const e = entry as unknown as {
             type: string;
             message?: LikeMessage;
         };
-        // History before the latest compaction is a summary, not live session
-        // activity — drop everything up to it
+        // History before the latest compaction is a summary, not live session activity — stop
         if (e.type === "compaction") {
-            lines.length = 0;
-            continue;
+            break;
         }
         if (e.type !== "message" || !e.message) continue;
         const msg = e.message;
 
         if (msg.role === "user") {
             const text = userMessageText(msg.content);
-            if (text) lines.push({ user: text });
+            if (text) lines.unshift({ user: text });
         }
         else if (msg.role === "assistant" && Array.isArray(msg.content)) {
             for (const block of msg.content) {
                 if (block?.type !== "toolCall") continue;
                 const { name, arguments: args } = block;
                 if (typeof name !== "string" || !args || name == "codemode") continue;
-                lines.push({ [name]: truncateHead(toolDetail(name, args), { maxBytes: 1000 }).content });
+                lines.unshift({ [name]: truncateHead(toolDetail(name, args, true)).content });
             }
         }
         // Tool-result messages and assistant prose are deliberately skipped.
