@@ -64,6 +64,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
     let latestCtx: ExtensionContext | undefined;
 
     const postStatus = (text: string) => {
+        if (!latestCtx) return;
         void pi.sendMessage({ customType: STATUS_TYPE, content: text, display: true }, { triggerTurn: false });
     };
 
@@ -74,6 +75,8 @@ export default function teammatesExtension(pi: ExtensionAPI) {
     let compactionEndTimer: ReturnType<typeof setTimeout> | undefined;
 
     const sendIncoming = (from: string, to: string, content: string) => {
+        // After session_shutdown the extension runtime is stale, and using it throws.
+        if (!latestCtx) return;
         void pi.sendMessage<TeammateMessageDetails>({
             customType: MESSAGE_TYPE,
             content: formatIncoming(from, content),

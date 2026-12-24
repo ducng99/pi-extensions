@@ -96,6 +96,9 @@ export class TeammateClient {
     }
 
     private handleFrame(socket: net.Socket, frame: Frame): void {
+        // Ignore frames that arrive after close/closeForReload: the extension that owns the
+        // event handlers may already be torn down or have a stale runtime.
+        if (this.closing || this.socket !== socket) return;
         switch (frame.type) {
             case "message":
                 this.events.onMessage(frame.from, frame.content, frame.compact === true);

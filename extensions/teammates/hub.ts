@@ -215,7 +215,7 @@ export class TeammateHub {
     }
 
     private notifyLead(frame: Frame): void {
-        if (!this.leadSocket) return;
+        if (!this.leadSocket || this.leadReloading) return;
         writeFrame(this.leadSocket, frame);
     }
 
@@ -392,6 +392,7 @@ export class TeammateHub {
     /** Deliver a message to a connected teammate or to the lead session. Resolves once the recipient accepted it. */
     send(from: string, to: string, content: string, compact = false): Promise<void> {
         if (to === LEAD_ID) {
+            if (this.leadReloading) return Promise.reject(new Error("The lead session is reconnecting"));
             if (this.leadSocket) return this.deliverToSocket(this.leadSocket, from, to, content, compact);
             if (this.events.onMessage) {
                 this.events.onMessage(from, content, compact);
@@ -402,6 +403,7 @@ export class TeammateHub {
         const teammate = this.teammates.get(to);
         if (!teammate) return Promise.reject(new Error(`Unknown teammate "${to}". Known teammates: ${this.knownIds()}`));
         const socket = teammate.socket;
+        if (teammate.reloading) return Promise.reject(new Error(`Teammate "${to}" is reconnecting`));
         if (!socket) return Promise.reject(new Error(`Teammate "${to}" is not connected yet`));
         return this.deliverToSocket(socket, from, to, content, compact);
     }

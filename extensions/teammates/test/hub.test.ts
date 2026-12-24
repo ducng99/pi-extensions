@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "fs";
+import net from "net";
 
 import { TeammateClient } from "../client";
 import { TeammateHub } from "../hub";
-import { decodeInit, encodeInit, FrameDecoder, LEAD_ID, parseAddress } from "../protocol";
+import { attachDecoder, decodeInit, encodeInit, FrameDecoder, LEAD_ID, parseAddress, writeFrame } from "../protocol";
 
 type Received = { from: string; content: string; compact?: boolean };
 
@@ -173,6 +174,32 @@ for (const transport of ["unix", "tcp"] as const) {
             expect(leadInbox).toEqual([{ from: "worker", content: "yes" }]);
         });
 
+        test("rejects messages while the lead is reloading", async () => {
+            const { hub } = await startHub(transport);
+            const worker = await connectTeammate(hub, "worker");
+
+            const leadSocket = await new Promise<net.Socket>((resolve, reject) => {
+                const address = parseAddress(hub.address);
+                if (!address) throw new Error("expected a hub address");
+                const socket = address.kind === "unix"
+                    ? net.createConnection(address.path)
+                    : net.createConnection(address.port, address.host);
+                cleanups.push(() => {
+                    socket.destroy();
+                });
+                socket.setEncoding("utf8");
+                attachDecoder(socket, (frame) => {
+                    if (frame.type === "welcome") resolve(socket);
+                });
+                socket.once("error", reject);
+                socket.once("connect", () => writeFrame(socket, { type: "hello", id: LEAD_ID, token: hub.token }));
+            });
+            writeFrame(leadSocket, { type: "reloading" });
+            await Bun.sleep(20);
+
+            await expect(worker.client.send(LEAD_ID, "anyone there?")).rejects.toThrow("reconnecting");
+        });
+
         test("a new connection replaces a live socket for the same teammate", async () => {
             const { hub, disconnected } = await startHub(transport);
             await connectTeammate(hub, "worker");
@@ -223,6 +250,36 @@ for (const transport of ["unix", "tcp"] as const) {
         });
     });
 }
+
+test("a client ignores frames that arrive after closeForReload", async () => {
+    const sockets: net.Socket[] = [];
+    const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+        sockets.push(socket);
+        socket.setEncoding("utf8");
+        attachDecoder(socket, (frame) => {
+            if (frame.type === "hello") writeFrame(socket, { type: "welcome" });
+            else if (frame.type === "reloading") writeFrame(socket, { type: "message", seq: 1, from: LEAD_ID, to: "worker", content: "late" });
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => {
+        for (const socket of sockets) socket.destroy();
+        return new Promise<void>(resolve => server.close(() => resolve()));
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("expected a TCP address");
+
+    const received: Received[] = [];
+    const client = new TeammateClient({ id: "worker", address: `tcp:127.0.0.1:${address.port}`, token: "token" }, {
+        onMessage: (from, content, compact) => received.push({ from, content, ...(compact ? { compact: true } : {}) }),
+    });
+    cleanups.push(() => client.close());
+    await client.connect(2000);
+
+    client.closeForReload();
+    await Bun.sleep(50);
+    expect(received).toEqual([]);
+});
 
 test("closing the hub removes the unix socket directory", async () => {
     const hub = new TeammateHub({ onMessage: () => {} });
