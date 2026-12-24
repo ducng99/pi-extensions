@@ -10,8 +10,8 @@ import { ClassifierError, type ClassifierLabel } from "./types";
 // Defaults
 // ============================================================================
 
-const PROVIDER = "claude-code";
-const MODEL_NAME = "claude-haiku-5-5";
+export const PROVIDER = "claude-code";
+export const MODEL_NAME = "claude-haiku-5-5";
 const TIMEOUT_MS = 30_000;
 
 const LABELS: ClassifierLabel[] = ["allow", "ask", "deny"];

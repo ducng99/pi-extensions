@@ -3,13 +3,13 @@ import type { ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { beforeEach, describe, expect, test } from "bun:test";
 
 import { parseClaudePerms } from "../permission-parsing";
-import { classifyToolCall, loadClassifier } from "./llm";
+import { classifyToolCall, loadClassifier, MODEL_NAME, PROVIDER } from "./llm";
 
 const fakeModel = {
-    id: "claude-haiku-5-5",
-    name: "Claude Haiku 5.5",
+    id: MODEL_NAME,
+    name: MODEL_NAME,
     api: "openai-completions",
-    provider: "claude-code",
+    provider: PROVIDER,
     baseUrl: "http://classifier.test/v1",
     reasoning: false,
     input: ["text"],
@@ -23,8 +23,8 @@ function assistantReply(text: string, stopReason: AssistantMessage["stopReason"]
         role: "assistant",
         content: text ? [{ type: "text", text }] : [],
         api: "openai-completions",
-        provider: "aimachine",
-        model: "claude-haiku-5-5",
+        provider: PROVIDER,
+        model: MODEL_NAME,
         usage: {
             input: 0,
             output: 0,
@@ -228,6 +228,6 @@ describe("llm classifier", () => {
         modelAvailable = false;
         const result = await classifyToolCall("bash", { command: "ls" });
         expect(result.decision).toBe("ask");
-        expect(result.reason).toContain("claude-code/claude-haiku-5-5");
+        expect(result.reason).toContain(`${PROVIDER}/${MODEL_NAME}`);
     });
 });
