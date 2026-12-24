@@ -12,7 +12,7 @@ import path from "path";
 import { attachDecoder, formatAddress, type Frame, LEAD_ID, type SocketAddress, writeFrame } from "./protocol.ts";
 
 const ACK_TIMEOUT_MS = 10_000;
-const DEFAULT_GRACE_MS = 1_500;
+const DEFAULT_GRACE_MS = 5_000;
 
 export interface TeammateInfo {
     id: string;
@@ -312,7 +312,7 @@ export class TeammateHub {
                 return this.list();
             case "wait": {
                 const id = requireString(params, "id");
-                const timeoutMs = typeof params.timeoutMs === "number" ? params.timeoutMs : 30_000;
+                const timeoutMs = typeof params.timeoutMs === "number" ? params.timeoutMs : 60_000;
                 await this.waitForConnection(id, timeoutMs);
                 return null;
             }

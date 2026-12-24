@@ -25,9 +25,9 @@ const STATUS_TYPE = "teammate-status";
 const SPAWN_TOOL = "spawn_teammate";
 const SEND_TOOL = "send_message";
 const STOP_TOOL = "stop_teammate";
-const CONNECT_TIMEOUT_MS = 30_000;
+const CONNECT_TIMEOUT_MS = 60_000;
 const ATTACH_TIMEOUT_MS = 2_000;
-const SHUTDOWN_GRACE_MS = 1_500;
+const SHUTDOWN_GRACE_MS = 5_000;
 const COMPACT_MIN_CONTEXT_TOKENS = 120_000;
 
 interface TeammateMessageDetails {
