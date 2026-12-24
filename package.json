@@ -15,8 +15,8 @@
     "lint": "eslint --fix ./extensions"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "web-tree-sitter": "^0.27.2"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "web-tree-sitter": "^0.27.3"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -27,13 +27,13 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@stylistic/eslint-plugin": "^5.10.0",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
-    "bun": "^1.4.5",
+    "bun": "^1.5.0",
     "eslint": "^10.17.0",
     "eslint-plugin-simple-import-sort": "^14.0.0",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0"
+    "typescript-eslint": "^8.77.0"
   }
 }
