@@ -4,7 +4,7 @@ import net from "net";
 
 import { TeammateClient } from "../client";
 import { TeammateHub } from "../hub";
-import { attachDecoder, decodeInit, encodeInit, FrameDecoder, LEAD_ID, parseAddress, writeFrame } from "../protocol";
+import { attachDecoder, decodeInit, encodeInit, FrameDecoder, LEAD_ID, parseAddress, type TeammateStatus, writeFrame } from "../protocol";
 
 type Received = { from: string; content: string; compact?: boolean };
 
@@ -26,7 +26,7 @@ async function startHub(transport: "unix" | "tcp") {
     return { hub, leadInbox, disconnected };
 }
 
-async function connectTeammate(hub: TeammateHub, id: string) {
+async function connectTeammate(hub: TeammateHub, id: string, getStatus?: () => TeammateStatus) {
     const inbox: Received[] = [];
     let shutdownRequested = false;
     hub.register(id);
@@ -35,6 +35,7 @@ async function connectTeammate(hub: TeammateHub, id: string) {
         onShutdown: () => {
             shutdownRequested = true;
         },
+        ...(getStatus ? { getStatus } : {}),
     });
     cleanups.push(() => client.close());
     await Promise.all([client.connect(), hub.waitForConnection(id, 2000)]);
@@ -241,6 +242,60 @@ for (const transport of ["unix", "tcp"] as const) {
             expect(worker.wasShutdownRequested()).toBe(true);
             expect(hub.has("worker")).toBe(false);
             await expect(hub.stop("worker", 50)).rejects.toThrow("Unknown teammate");
+        });
+
+        test("list queries teammates for working state and context percent", async () => {
+            const { hub } = await startHub(transport);
+            hub.register("pending");
+            let status: TeammateStatus = { working: true, contextPercent: 42.5 };
+            await connectTeammate(hub, "worker", () => status);
+
+            expect(await hub.list()).toEqual([
+                { id: "pending", paneId: undefined, connected: false, working: false, contextPercent: null },
+                { id: "worker", paneId: undefined, connected: true, working: true, contextPercent: 42.5 },
+            ]);
+
+            status = { working: false, contextPercent: 60 };
+            const afterChange = await hub.list();
+            expect(afterChange.find(t => t.id === "worker")?.working).toBe(false);
+            expect(afterChange.find(t => t.id === "worker")?.contextPercent).toBe(60);
+        });
+
+        test("list reports unknown status when a teammate does not answer", async () => {
+            const { hub } = await startHub(transport);
+            hub.register("worker", "%9");
+            const socket = await new Promise<net.Socket>((resolve, reject) => {
+                const address = parseAddress(hub.address);
+                if (!address) throw new Error("expected a hub address");
+                const candidate = address.kind === "unix"
+                    ? net.createConnection(address.path)
+                    : net.createConnection(address.port, address.host);
+                cleanups.push(() => {
+                    candidate.destroy();
+                });
+                candidate.setEncoding("utf8");
+                attachDecoder(candidate, (frame) => {
+                    if (frame.type === "welcome") resolve(candidate);
+                });
+                candidate.once("error", reject);
+                candidate.once("connect", () => writeFrame(candidate, { type: "hello", id: "worker", token: hub.token }));
+            });
+            expect(socket.destroyed).toBe(false);
+
+            const list = await hub.list(50);
+            expect(list).toEqual([
+                { id: "worker", paneId: "%9", connected: true, working: false, contextPercent: null },
+            ]);
+        });
+
+        test("teammates can request the list", async () => {
+            const { hub } = await startHub(transport);
+            await connectTeammate(hub, "worker");
+            const other = await connectTeammate(hub, "other");
+
+            const list = await other.client.request<{ id: string }[]>("list");
+            expect(list.map(t => t.id).sort()).toEqual(["other", "worker"]);
+            await expect(other.client.request("register", { id: "third" })).rejects.toThrow("Only the lead session");
         });
 
         test("waitForConnection times out", async () => {

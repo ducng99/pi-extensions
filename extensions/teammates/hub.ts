@@ -9,15 +9,18 @@ import net from "net";
 import os from "os";
 import path from "path";
 
-import { attachDecoder, formatAddress, type Frame, LEAD_ID, type SocketAddress, writeFrame } from "./protocol.ts";
+import { attachDecoder, formatAddress, type Frame, LEAD_ID, type SocketAddress, type TeammateStatus, writeFrame } from "./protocol.ts";
 
 const ACK_TIMEOUT_MS = 10_000;
 const DEFAULT_GRACE_MS = 5_000;
+const STATUS_QUERY_TIMEOUT_MS = 1_000;
 
 export interface TeammateInfo {
     id: string;
     paneId?: string;
     connected: boolean;
+    working: boolean;
+    contextPercent: number | null;
 }
 
 interface Teammate {
@@ -34,6 +37,12 @@ interface PendingAck {
     reject: (error: Error) => void;
     timer: ReturnType<typeof setTimeout>;
     socket: net.Socket;
+}
+
+interface PendingQuery {
+    socket: net.Socket;
+    timer?: ReturnType<typeof setTimeout>;
+    resolve: (status: TeammateStatus | null) => void;
 }
 
 export interface HubEvents {
@@ -64,6 +73,7 @@ export class TeammateHub {
     private addressValue: SocketAddress | undefined;
     private readonly teammates = new Map<string, Teammate>();
     private readonly pendingAcks = new Map<number, PendingAck>();
+    private readonly pendingQueries = new Map<number, PendingQuery>();
     private leadSocket: net.Socket | undefined;
     private leadReloading = false;
     private nextSeq = 1;
@@ -226,6 +236,9 @@ export class TeammateHub {
             clearTimeout(pending.timer);
             pending.reject(new Error("Teammate disconnected"));
         }
+        for (const [seq, query] of this.pendingQueries) {
+            if (query.socket === socket) this.finishQuery(seq, null);
+        }
     }
 
     private actorSocket(actorId: string): net.Socket | undefined {
@@ -236,6 +249,10 @@ export class TeammateHub {
     private handleFrame(actorId: string, socket: net.Socket, frame: Frame): void {
         if (this.actorSocket(actorId) !== socket) return;
         if (frame.type === "ack") {
+            if (this.pendingQueries.has(frame.seq)) {
+                this.finishQuery(frame.seq, frame.error ? null : parseStatus(frame.result));
+                return;
+            }
             const pending = this.pendingAcks.get(frame.seq);
             if (!pending) return;
             this.pendingAcks.delete(frame.seq);
@@ -272,7 +289,7 @@ export class TeammateHub {
         const socket = this.actorSocket(actorId);
         if (!socket) return;
         const reply = (result?: unknown, error?: string) => writeFrame(socket, { type: "ack", seq: frame.seq, error, ...(result !== undefined ? { result } : {}) });
-        if (actorId !== LEAD_ID) {
+        if (actorId !== LEAD_ID && frame.method !== "list") {
             reply(undefined, "Only the lead session can send control requests");
             return;
         }
@@ -357,8 +374,39 @@ export class TeammateHub {
         return this.teammates.has(id);
     }
 
-    list(): TeammateInfo[] {
-        return [...this.teammates.values()].map(t => ({ id: t.id, paneId: t.paneId, connected: t.socket !== undefined }));
+    /** Query every registered teammate for its live status; unconnected or unresponsive ones report idle with unknown context. */
+    async list(timeoutMs = STATUS_QUERY_TIMEOUT_MS): Promise<TeammateInfo[]> {
+        return Promise.all([...this.teammates.values()].map(async (t) => {
+            const socket = t.socket;
+            const status = socket ? await this.queryStatus(socket, timeoutMs) : null;
+            return {
+                id: t.id,
+                paneId: t.paneId,
+                connected: socket !== undefined,
+                working: status?.working ?? false,
+                contextPercent: status?.contextPercent ?? null,
+            };
+        }));
+    }
+
+    private queryStatus(socket: net.Socket, timeoutMs: number): Promise<TeammateStatus | null> {
+        if (socket.destroyed || !socket.writable) return Promise.resolve(null);
+        const seq = this.nextSeq++;
+        return new Promise<TeammateStatus | null>((resolve) => {
+            const entry: PendingQuery = { socket, resolve };
+            const timer = setTimeout(() => this.finishQuery(seq, null), timeoutMs);
+            entry.timer = timer;
+            this.pendingQueries.set(seq, entry);
+            writeFrame(socket, { type: "request", seq, method: "status" });
+        });
+    }
+
+    private finishQuery(seq: number, status: TeammateStatus | null): void {
+        const entry = this.pendingQueries.get(seq);
+        if (!entry) return;
+        this.pendingQueries.delete(seq);
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.resolve(status);
     }
 
     waitForConnection(id: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
@@ -468,6 +516,7 @@ export class TeammateHub {
             pending.reject(new Error("Teammate hub closed"));
         }
         this.pendingAcks.clear();
+        for (const seq of [...this.pendingQueries.keys()]) this.finishQuery(seq, null);
         for (const teammate of this.teammates.values()) {
             for (const waiter of teammate.connectWaiters) waiter.reject(new Error("Teammate hub closed"));
             teammate.socket?.destroy();
@@ -500,4 +549,13 @@ function safeEqual(a: string, b: string): boolean {
     const left = Buffer.from(a);
     const right = Buffer.from(b);
     return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function parseStatus(value: unknown): TeammateStatus {
+    const record = typeof value === "object" && value ? value as Record<string, unknown> : {};
+    const percent = record.contextPercent;
+    return {
+        working: record.working === true,
+        contextPercent: typeof percent === "number" && Number.isFinite(percent) ? percent : null,
+    };
 }

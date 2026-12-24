@@ -15,3 +15,5 @@ export const SendMessageParams = Type.Object({
 export const StopTeammateParams = Type.Object({
     id: Type.String({ description: "Id of the teammate to stop." }),
 });
+
+export const ListTeammatesParams = Type.Object({});

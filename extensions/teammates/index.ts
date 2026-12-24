@@ -17,7 +17,7 @@ import { TeammateClient } from "./client";
 import { type DaemonState, readDaemonState, removeDaemonState, spawnDaemon, stateFileFor } from "./daemon-manager";
 import type { TeammateInfo } from "./hub";
 import { decodeInit, encodeInit, LEAD_ID, TEAMMATE_FLAG, TEAMMATE_ID_PATTERN } from "./protocol";
-import { SendMessageParams, SpawnTeammateParams, StopTeammateParams } from "./schema";
+import { ListTeammatesParams, SendMessageParams, SpawnTeammateParams, StopTeammateParams } from "./schema";
 import { isInsideTmux, isTmuxInstalled, killPane, paneExists, splitPane } from "./tmux";
 
 const MESSAGE_TYPE = "teammate-message";
@@ -25,6 +25,7 @@ const STATUS_TYPE = "teammate-status";
 const SPAWN_TOOL = "spawn_teammate";
 const SEND_TOOL = "send_message";
 const STOP_TOOL = "stop_teammate";
+const LIST_TOOL = "list_teammates";
 const CONNECT_TIMEOUT_MS = 60_000;
 const ATTACH_TIMEOUT_MS = 2_000;
 const SHUTDOWN_GRACE_MS = 5_000;
@@ -38,6 +39,15 @@ interface TeammateMessageDetails {
 function formatIncoming(from: string, content: string): string {
     const sender = from === LEAD_ID ? "the lead session" : `teammate "${from}"`;
     return `<message from="${from}">\nMessage from ${sender}. Reply with the ${SEND_TOOL} tool (to: "${from}") if a response is needed.\n\n${content}\n</message>`;
+}
+
+function formatTeammateList(teammates: TeammateInfo[]): string {
+    if (teammates.length === 0) return "No teammates running.";
+    return teammates.map((t) => {
+        const state = t.connected ? (t.working ? "working" : "idle") : "starting";
+        const context = t.contextPercent === null ? "unknown" : `${Math.round(t.contextPercent)}%`;
+        return `${t.id}  ${t.paneId ?? "-"}  ${state}  context: ${context}`;
+    }).join("\n");
 }
 
 function leadSessionKey(ctx: ExtensionContext): string {
@@ -73,6 +83,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
     let ownCompaction = false;
     let deferredAfterCompaction: (() => void)[] = [];
     let compactionEndTimer: ReturnType<typeof setTimeout> | undefined;
+    let working = false;
 
     const sendIncoming = (from: string, to: string, content: string) => {
         // After session_shutdown the extension runtime is stale, and using it throws.
@@ -423,6 +434,39 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         },
     });
 
+    pi.registerTool({
+        name: LIST_TOOL,
+        label: "List Teammates",
+        description: "List all teammates in the team, whether each is working or idle, and its session context usage percent.",
+        promptSnippet: "List teammates with their working state and context percent",
+        promptGuidelines: [
+            `Use ${LIST_TOOL} to check what teammates exist, whether they are working, and how full their context is.`,
+        ],
+        parameters: ListTeammatesParams,
+
+        async execute() {
+            let teammates: TeammateInfo[];
+            if (client) {
+                if (!client.connected) throw new Error("Not connected to the teammate hub.");
+                teammates = await client.request<TeammateInfo[]>("list");
+            }
+            else {
+                if (!hubClient?.connected) {
+                    return { content: [{ type: "text", text: "No teammates running." }], details: { teammates: [] } };
+                }
+                teammates = await hubClient.request<TeammateInfo[]>("list");
+            }
+            return {
+                content: [{ type: "text", text: formatTeammateList(teammates) }],
+                details: { teammates },
+            };
+        },
+
+        renderCall(_args, theme) {
+            return new Text(theme.fg("toolTitle", theme.bold(LIST_TOOL)), 0, 0);
+        },
+    });
+
     pi.registerCommand("teammates", {
         description: "List teammate sessions",
         handler: async (_args, ctx) => {
@@ -440,8 +484,8 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                     ctx.ui.notify("No teammates running.", "info");
                     return;
                 }
-                const lines = teammates.map(t => `${t.id}  ${t.paneId ?? "-"}  ${t.connected ? "connected" : "starting"}`);
-                ctx.ui.notify(lines.join("\n"), "info");
+                const lines = formatTeammateList(teammates);
+                ctx.ui.notify(lines, "info");
             }
             catch (error) {
                 ctx.ui.notify(`Could not list teammates: ${(error as Error).message}`, "error");
@@ -456,7 +500,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
 
         if (!init) {
             if (!isInsideTmux()) {
-                pi.setActiveTools(pi.getActiveTools().filter(name => name !== SPAWN_TOOL && name !== SEND_TOOL && name !== STOP_TOOL));
+                pi.setActiveTools(pi.getActiveTools().filter(name => name !== SPAWN_TOOL && name !== SEND_TOOL && name !== STOP_TOOL && name !== LIST_TOOL));
                 return;
             }
             await attachExistingLead(ctx);
@@ -473,6 +517,10 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 latestCtx?.ui.setStatus("teammates", undefined);
                 postStatus("Disconnected from the lead session.");
             },
+            getStatus: () => ({
+                working,
+                contextPercent: latestCtx?.getContextUsage()?.percent ?? null,
+            }),
         });
         try {
             await client.connect();
@@ -521,12 +569,17 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         flushPendingCompactions();
     });
 
+    pi.on("agent_start", () => {
+        working = true;
+    });
+
     pi.on("turn_end", () => {
         flushPendingCompactions();
         flushDeferredMessages();
     });
 
     pi.on("agent_settled", () => {
+        working = false;
         flushPendingCompactions();
         flushDeferredMessages();
     });
@@ -536,6 +589,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         pendingCompaction = undefined;
         compacting = false;
         ownCompaction = false;
+        working = false;
         deferredAfterCompaction = [];
         if (compactionEndTimer) {
             clearTimeout(compactionEndTimer);

@@ -6,7 +6,7 @@
 
 import net from "net";
 
-import { attachDecoder, type Frame, parseAddress, type TeammateInit, writeFrame } from "./protocol.ts";
+import { attachDecoder, type Frame, parseAddress, type TeammateInit, type TeammateStatus, writeFrame } from "./protocol.ts";
 
 const ACK_TIMEOUT_MS = 10_000;
 
@@ -15,6 +15,8 @@ export interface ClientEvents {
     onShutdown?: () => void;
     onDisconnect?: () => void;
     onTeammateDisconnect?: (id: string) => void;
+    /** Answers a hub status query; called on demand when the lead lists teammates. */
+    getStatus?: () => TeammateStatus;
 }
 
 export interface RequestOptions {
@@ -124,6 +126,16 @@ export class TeammateClient {
             case "event":
                 if (frame.event === "teammate-disconnected") this.events.onTeammateDisconnect?.(frame.id);
                 return;
+            case "request": {
+                if (frame.method === "status") {
+                    const status = this.events.getStatus?.() ?? { working: false, contextPercent: null };
+                    writeFrame(socket, { type: "ack", seq: frame.seq, result: status });
+                }
+                else {
+                    writeFrame(socket, { type: "ack", seq: frame.seq, error: `Unknown request method "${frame.method}"` });
+                }
+                return;
+            }
             case "shutdown":
                 this.events.onShutdown?.();
                 return;

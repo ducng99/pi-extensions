@@ -69,8 +69,8 @@ describe("hub daemon", () => {
         cleanups.push(() => reloadedLead.close());
         await reloadedLead.connect(2_000);
 
-        const teammates = await reloadedLead.request<{ id: string; paneId?: string; connected: boolean }[]>("list");
-        expect(teammates).toEqual([{ id: "worker", paneId: "%3", connected: true }]);
+        const teammates = await reloadedLead.request<{ id: string; paneId?: string; connected: boolean; working: boolean; contextPercent: number | null }[]>("list");
+        expect(teammates).toEqual([{ id: "worker", paneId: "%3", connected: true, working: false, contextPercent: null }]);
 
         await reloadedLead.send("worker", "after reload");
         expect(workerInbox).toEqual([{ from: LEAD_ID, content: "after reload" }]);

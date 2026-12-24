@@ -14,6 +14,11 @@ export interface TeammateInit {
     token: string;
 }
 
+export interface TeammateStatus {
+    working: boolean;
+    contextPercent: number | null;
+}
+
 export type Frame
     = | { type: "hello"; id: string; token: string }
         | { type: "welcome" }
