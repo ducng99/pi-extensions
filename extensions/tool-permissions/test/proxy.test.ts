@@ -19,6 +19,17 @@ describe("slimEntries", () => {
             { type: "compaction" },
         ] as unknown as SessionEntry[]);
     });
+
+    test("keeps ask_user_questions results", () => {
+        const entries = [
+            { type: "message", message: { role: "toolResult", toolName: "ask_user_questions", content: [{ type: "text", text: "Database: Postgres" }] } },
+            { type: "message", message: { role: "toolResult", toolName: "read", content: [{ type: "text", text: "file" }] } },
+        ] as unknown as SessionEntry[];
+
+        expect(slimEntries(entries)).toEqual([
+            { type: "message", message: { role: "toolResult", toolName: "ask_user_questions", content: [{ type: "text", text: "Database: Postgres" }] } },
+        ] as unknown as SessionEntry[]);
+    });
 });
 
 describe("parseProxyResponse", () => {

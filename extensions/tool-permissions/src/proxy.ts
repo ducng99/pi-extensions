@@ -4,8 +4,9 @@ import type { PermissionProxyResponse } from "../../shared/permission-proxy/inde
 
 /**
  * Reduce session entries to what the classifier reads: user messages, the
- * tool calls of assistant messages, and compaction markers. Tool results and
- * assistant prose are dropped so the request stays small.
+ * tool calls of assistant messages, `ask_user_questions` results, and
+ * compaction markers. Other tool results and assistant prose are dropped so
+ * the request stays small.
  */
 export function slimEntries(entries: SessionEntry[]): SessionEntry[] {
     const slim: unknown[] = [];
@@ -15,13 +16,16 @@ export function slimEntries(entries: SessionEntry[]): SessionEntry[] {
             continue;
         }
         if (entry.type !== "message") continue;
-        const message = entry.message as { role: string; content?: unknown };
+        const message = entry.message as { role: string; content?: unknown; toolName?: string };
         if (message.role === "user") {
             slim.push({ type: "message", message: { role: "user", content: message.content } });
         }
         else if (message.role === "assistant" && Array.isArray(message.content)) {
             const toolCalls = message.content.filter(block => block?.type === "toolCall");
             slim.push({ type: "message", message: { role: "assistant", content: toolCalls } });
+        }
+        else if (message.role === "toolResult" && message.toolName === "ask_user_questions") {
+            slim.push({ type: "message", message: { role: "toolResult", toolName: message.toolName, content: message.content } });
         }
     }
     return slim as SessionEntry[];

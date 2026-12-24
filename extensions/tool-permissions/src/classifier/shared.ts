@@ -1,6 +1,8 @@
 import type { ExtensionContext, ModelRegistry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { truncateHead } from "@earendil-works/pi-coding-agent";
+import type { Static } from "typebox";
 
+import type { AskQuestionsParams } from "../../../ask-user-questions/schema";
 import type { ParsedPermissions } from "../permission-parsing";
 import type { ClassifierSessionContext } from "../session-context";
 import { ClassifierError } from "./types";
@@ -203,6 +205,19 @@ type ContentBlock = | { type: "text"; text: string }
 interface LikeMessage {
     role: string;
     content?: string | ContentBlock[];
+    toolName?: string;
+}
+
+type AskQuestionsInput = Static<typeof AskQuestionsParams>;
+
+/** Render the asked questions as "header: question [options]" lines. */
+function askQuestionsDetail(questions: AskQuestionsInput["questions"]): string {
+    return questions
+        .map((q) => {
+            const options = (q.answers ?? q.options ?? []).map(option => option.label).join(" | ");
+            return `${q.header}: ${q.question}${options ? ` [${options}]` : ""}`;
+        })
+        .join("\n");
 }
 
 /** Extract user-visible text from a user message. */
@@ -241,6 +256,10 @@ export function toolDetail(name: string, args: Record<string, unknown>, truncate
             const task = typeof args.task === "string" ? args.task : "";
             return `${agent ? `(${agent})` : ""}: ${task}`;
         }
+        case "ask_user_questions": {
+            const questions = (args as Partial<AskQuestionsInput>).questions;
+            return Array.isArray(questions) ? askQuestionsDetail(questions) : "";
+        }
         default:
             return "";
     }
@@ -249,9 +268,10 @@ export function toolDetail(name: string, args: Record<string, unknown>, truncate
 /**
  * Build the normalized session transcript: one JSONL object per line, in
  * chronological order. User messages become `{"user": "..."}`, tool calls
- * become `{"<tool>": "<details>"}`.
+ * become `{"<tool>": "<details>"}`. `ask_user_questions` results are kept as
+ * user messages because the answers come from the user.
  *
- * HARD REQUIREMENT: no assistant prose and no tool
+ * HARD REQUIREMENT: no assistant prose and no other tool
  * responses — model-authored text could be crafted to influence the
  * classifier. The tool call in question is NOT part of the transcript; it is
  * sent as the final prefill assistant message.
@@ -288,7 +308,11 @@ export function buildTranscriptLines(entries: SessionEntry[] | undefined): Array
                 lines.unshift({ [name]: truncateHead(toolDetail(name, args, true)).content });
             }
         }
-        // Tool-result messages and assistant prose are deliberately skipped.
+        else if (msg.role === "toolResult" && msg.toolName === "ask_user_questions") {
+            const text = userMessageText(msg.content);
+            if (text) lines.unshift({ user: text });
+        }
+        // Other tool-result messages and assistant prose are deliberately skipped.
     }
 
     return lines;

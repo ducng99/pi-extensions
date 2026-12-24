@@ -144,6 +144,44 @@ describe("llm classifier", () => {
         expect(content).toContain("# Tool Call\n\nbash: rm -rf build");
     });
 
+    test("includes ask_user_questions answers as user messages", async () => {
+        const entries = [
+            {
+                type: "message",
+                message: {
+                    role: "assistant",
+                    content: [{
+                        type: "toolCall",
+                        name: "ask_user_questions",
+                        arguments: {
+                            questions: [{
+                                header: "Database",
+                                question: "Which database should I use?",
+                                answers: [{ label: "Postgres (Recommended)", description: "relational" }, { label: "SQLite", description: "local" }],
+                                multipleChoice: false,
+                            }],
+                        },
+                    }],
+                },
+            },
+            {
+                type: "message",
+                message: {
+                    role: "toolResult",
+                    toolCallId: "call-1",
+                    toolName: "ask_user_questions",
+                    content: [{ type: "text", text: "Database: Postgres (Recommended)" }],
+                },
+            },
+        ] as unknown as NonNullable<Parameters<typeof classifyToolCall>[2]>["entries"];
+
+        await classifyToolCall("bash", { command: "psql -c 'select 1'" }, { entries });
+
+        const content = capturedContext!.messages[0]!.content as string;
+        expect(content).toContain("ask_user_questions: Database: Which database should I use? [Postgres (Recommended) | SQLite]");
+        expect(content).toContain("user: Database: Postgres (Recommended)");
+    });
+
     test("labels are mapped case-insensitively", async () => {
         replyText = "{\"label\":\" DENY \",\"reason\":\"Recursive delete of root is destructive.\"}";
         const result = await classifyToolCall("bash", { command: "rm -rf /" });
