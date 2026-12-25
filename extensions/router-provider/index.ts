@@ -60,14 +60,14 @@ export default async function (pi: ExtensionAPI) {
             },
             {
                 type: "classifier",
-                id: "ocg/jev-1.16",
-                name: "Jev",
+                id: "ocg/gemini-decision-2",
+                name: "Gemini Decision 2",
                 api: "typesafe-system-one",
                 provider: PROVIDER_ID,
                 baseUrl: BASE_URL,
                 input: ["text", "image"],
-                cost: { input: 0.021, output: 0, cacheRead: 0, cacheWrite: 0 },
-                contextWindow: 32768,
+                cost: { input: 0.042, output: 0, cacheRead: 0, cacheWrite: 0 },
+                contextWindow: 262144,
             },
         ],
         async fetchModels(context) {

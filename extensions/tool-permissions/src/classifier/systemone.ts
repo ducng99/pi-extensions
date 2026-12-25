@@ -10,7 +10,7 @@ import { ClassifierError, type ClassifierLabel } from "./types";
 // ============================================================================
 
 const PROVIDER = "aimachine";
-const MODEL_NAME = "ocg/jev-1.16";
+const MODEL_NAME = "ocg/gemini-decision-2";
 const TIMEOUT_MS = 30_000;
 const CONFIDENCE_THRESHOLD = 0.7;
 
