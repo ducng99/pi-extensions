@@ -53,7 +53,7 @@ describe("checkPermission: automode classifier integration", () => {
         expect(classifyMock).toHaveBeenCalledTimes(1);
     });
 
-    test("automode on: classifier deny uses a fixed reason and notifies the classifier reason", async () => {
+    test("automode on: classifier deny includes the classifier reason", async () => {
         const classifierReason = "Auto mode (label=deny, score=0.95)";
         classifyMock.mockImplementation(
             async (): Promise<PermissionDecision> => ({ decision: "deny", reason: classifierReason }),
@@ -67,7 +67,7 @@ describe("checkPermission: automode classifier integration", () => {
             () => "auto",
         );
         expect(result.decision).toBe("deny");
-        expect(result.reason).toBe(REASON_AUTO_MODE_DENIED);
+        expect(result.reason).toBe(`${REASON_AUTO_MODE_DENIED}: ${classifierReason}`);
         expect(result.notify).toBe(classifierReason);
     });
 

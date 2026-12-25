@@ -4,8 +4,8 @@ import { REASON_AUTO_MODE_DENIED } from "./types";
 /**
  * Resolve an unresolved tool call according to the active mode:
  * - `"auto"` — consult the classifier; a deny verdict blocks the call with a
- *   fixed, user-facing reason while the classifier's own reason (with its
- *   score) is surfaced as a notification instead of the block message.
+ *   fixed, user-facing reason followed by the classifier's own reason (with
+ *   its score), which is also surfaced as a notification.
  * - `"allow"` — default to allow (out-of-bounds and sensitive-path asks have
  *   already been enforced by the caller before reaching this point).
  * - `"off"` — ask the user.
@@ -25,7 +25,8 @@ export async function resolveModeFallback(
 
     const classified = await classify();
     if (classified.decision === "deny") {
-        return { decision: "deny", reason: REASON_AUTO_MODE_DENIED, notify: classified.reason };
+        const reason = classified.reason ? `${REASON_AUTO_MODE_DENIED}: ${classified.reason}` : REASON_AUTO_MODE_DENIED;
+        return { decision: "deny", reason, notify: classified.reason };
     }
     return classified;
 }
