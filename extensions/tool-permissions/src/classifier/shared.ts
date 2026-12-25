@@ -215,16 +215,6 @@ interface LikeMessage {
 
 type AskQuestionsInput = Static<typeof AskQuestionsParams>;
 
-/** Render the asked questions as "header: question [options]" lines. */
-function askQuestionsDetail(questions: AskQuestionsInput["questions"]): string {
-    return questions
-        .map((q) => {
-            const options = (q.answers ?? q.options ?? []).map(option => option.label).join(" | ");
-            return `${q.header}: ${q.question}${options ? ` [${options}]` : ""}`;
-        })
-        .join("\n");
-}
-
 /** Extract user-visible text from a user message. */
 function userMessageText(content: LikeMessage["content"]): string {
     if (typeof content === "string") return content;
@@ -263,7 +253,24 @@ export function toolDetail(name: string, args: Record<string, unknown>, truncate
         }
         case "ask_user_questions": {
             const questions = (args as Partial<AskQuestionsInput>).questions;
-            return Array.isArray(questions) ? askQuestionsDetail(questions) : "";
+            return Array.isArray(questions)
+                ? questions.map((q) => {
+                        const options = (q.answers ?? q.options ?? []).map(option => option.label).join(" | ");
+                        return `${q.header}: ${q.question}${options ? ` [${options}]` : ""}`;
+                    }).join("\n")
+                : "";
+        }
+        case "spawn_teammate": {
+            const id = typeof args.id === "string" ? args.id : "";
+            return `ID: ${id}`;
+        }
+        case "send_message": {
+            const to = typeof args.to === "string" ? args.to : "";
+            return `To: ${to}`;
+        }
+        case "stop_teammate": {
+            const id = typeof args.id === "string" ? args.id : "";
+            return `ID: ${id}`;
         }
         default:
             return "";
