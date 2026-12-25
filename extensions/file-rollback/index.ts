@@ -6,7 +6,9 @@
  * the user rolls back to a specific conversation point via /tree. Uses a
  * per-session shadow git repository stored in
  * ~/.pi/agent/file-rollback/<projectHash>/<sessionKey>/.git to avoid polluting
- * the project directory and to keep concurrent sessions isolated.
+ * the project directory and to keep concurrent sessions isolated. Session
+ * shadow directories inactive for over a month are deleted when the extension
+ * loads.
  *
  * Snapshots are git tree hashes (never commits), the shadow repo is seeded
  * from the source repo, and the extension is silent when the project is not
@@ -25,6 +27,7 @@ import * as path from "path";
 
 import { checkRestore, restoreToSnapshot } from "./src/restore";
 import {
+    cleanupOldShadowDirs,
     deriveSessionHash,
     findSourceRepo,
     getShadowDir,
@@ -136,6 +139,13 @@ async function runGc(state: ExtensionState, ctx: ExtensionContext): Promise<void
 }
 
 export default function fileRollbackExtension(pi: ExtensionAPI) {
+    try {
+        cleanupOldShadowDirs();
+    }
+    catch {
+        // Cleanup is best-effort; never block extension registration.
+    }
+
     pi.on("session_start", async (_event, ctx) => {
         const source = await findSourceRepo(ctx.cwd);
         if (!source) {

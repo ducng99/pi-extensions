@@ -4,6 +4,7 @@ import * as os from "os";
 import * as path from "path";
 
 import {
+    cleanupOldShadowDirs,
     clearStaleIndexLock,
     deriveSessionHash,
     findSourceRepo,
@@ -12,6 +13,7 @@ import {
     initShadowRepo,
     MAX_FILE_SIZE,
     seedShadowRepo,
+    SHADOW_DIR_MAX_AGE_MS,
     type ShadowGitConfig,
 } from "../src/shadow-git";
 
@@ -254,6 +256,62 @@ describe("seedShadowRepo", () => {
 
         const shadowIndex = path.join(config.shadowDir, ".git", "index");
         expect(fs.existsSync(shadowIndex)).toBe(true);
+    });
+});
+
+// ============================================================================
+// cleanupOldShadowDirs
+// ============================================================================
+
+describe("cleanupOldShadowDirs", () => {
+    let rootDir: string;
+
+    beforeEach(() => {
+        rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "file-rollback-cleanup-"));
+    });
+
+    afterEach(() => {
+        fs.rmSync(rootDir, { recursive: true, force: true });
+    });
+
+    function makeSessionDir(projectHash: string, sessionKey: string, ageMs: number): string {
+        const dir = path.join(rootDir, projectHash, sessionKey);
+        fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+        const old = new Date(Date.now() - ageMs);
+        fs.utimesSync(dir, old, old);
+        return dir;
+    }
+
+    test("default max age is one month", () => {
+        expect(SHADOW_DIR_MAX_AGE_MS).toBe(30 * 24 * 60 * 60 * 1000);
+    });
+
+    test("deletes dirs older than maxAge and keeps fresh ones", () => {
+        const day = 24 * 60 * 60 * 1000;
+        const old = makeSessionDir("proj", "old-session", 40 * day);
+        const fresh = makeSessionDir("proj", "fresh-session", 5 * day);
+
+        const removed = cleanupOldShadowDirs(rootDir, SHADOW_DIR_MAX_AGE_MS);
+
+        expect(removed).toEqual([old]);
+        expect(fs.existsSync(old)).toBe(false);
+        expect(fs.existsSync(fresh)).toBe(true);
+    });
+
+    test("removes empty project dirs but keeps non-empty ones", () => {
+        const day = 24 * 60 * 60 * 1000;
+        const old = makeSessionDir("proj-gone", "old-session", 40 * day);
+        const fresh = makeSessionDir("proj-keep", "fresh-session", 5 * day);
+
+        cleanupOldShadowDirs(rootDir, SHADOW_DIR_MAX_AGE_MS);
+
+        expect(fs.existsSync(path.dirname(old))).toBe(false);
+        expect(fs.existsSync(path.dirname(fresh))).toBe(true);
+    });
+
+    test("no-op when root dir does not exist", () => {
+        const missing = path.join(rootDir, "missing");
+        expect(cleanupOldShadowDirs(missing)).toEqual([]);
     });
 });
 

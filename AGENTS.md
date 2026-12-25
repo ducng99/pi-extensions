@@ -15,7 +15,7 @@ Pi coding agent extension project containing extensions and shared utilities. Ex
   - `webfetch/` — Fetches URLs via Firecrawl `/v2/scrape` (`TOM_FIRECRAWL_API_KEY`, optional `TOM_FIRECRAWL_API_URL`) with direct fetch; an optional `prompt` is answered by Firecrawl's `question` format
   - `websearch/` — Web search via Ollama's API
 - `extensions/my-theme` — Custom theme with header, footer (cwd, git branch, context usage, model info), and arrow prompt editor component
-- `extensions/file-rollback` — Snapshots working directory state via a shadow git repo (`~/.pi/agent/file-rollback/<projectHash>/.git`), supports rolling back via `/tree`
+- `extensions/file-rollback` — Snapshots working directory state via a per-session shadow git repo (`~/.pi/agent/file-rollback/<projectHash>/<sessionKey>/.git`), supports rolling back via `/tree`, and deletes session shadow dirs inactive for over a month when the extension loads
 - `extensions/session-namer` — Auto-names sessions using a small dedicated model via a temporary isolated session
 - `extensions/plan` — `/plan [prompt]` plan mode: read-only session (read, bash allowlist, WritePlan/EditPlan) that writes a plan to `.pi/plans/<name>.md`, renders it, and prompts to implement (new session / same session) or update
 - `extensions/mcp` — MCP client: connects pi to external MCP servers (stdio + streamable HTTP) via the `@modelcontextprotocol/sdk`, exposing their tools/resources/prompts as pi tools, with full OAuth support

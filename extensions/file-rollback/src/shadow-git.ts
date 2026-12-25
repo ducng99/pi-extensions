@@ -16,6 +16,7 @@ import * as path from "path";
 
 export const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2 MB
 export const PRUNE = "7.days";
+export const SHADOW_DIR_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Per-shadow-dir mutex to serialize concurrent git operations. */
 const repoLocks = new Map<string, Promise<unknown>>();
@@ -65,12 +66,82 @@ export function deriveSessionHash(sessionFile: string | undefined, sessionId: st
 }
 
 /**
+ * Root directory containing every project/session shadow repo.
+ */
+export function getShadowRoot(): string {
+    return path.join(os.homedir(), ".pi", "agent", "file-rollback");
+}
+
+/**
  * Get the shadow repo directory for a project cwd hash + session key.
  * Each session gets its own shadow repo so concurrent sessions never
  * contend on the same git index lock.
  */
 export function getShadowDir(cwdHash: string, sessionKey: string): string {
-    return path.join(os.homedir(), ".pi", "agent", "file-rollback", cwdHash, sessionKey);
+    return path.join(getShadowRoot(), cwdHash, sessionKey);
+}
+
+/**
+ * Delete session shadow directories whose mtime is older than maxAgeMs.
+ * The session directory mtime is refreshed on every snapshot save and gc
+ * marker write, so untouched sessions age out. Empty project directories
+ * are removed afterwards. Best-effort: failures are ignored.
+ */
+export function cleanupOldShadowDirs(
+    rootDir: string = getShadowRoot(),
+    maxAgeMs: number = SHADOW_DIR_MAX_AGE_MS,
+): string[] {
+    const removed: string[] = [];
+    if (!fs.existsSync(rootDir)) return removed;
+
+    const cutoff = Date.now() - maxAgeMs;
+
+    let projectDirs: fs.Dirent[];
+    try {
+        projectDirs = fs.readdirSync(rootDir, { withFileTypes: true });
+    }
+    catch {
+        return removed;
+    }
+
+    for (const projectEntry of projectDirs) {
+        if (!projectEntry.isDirectory()) continue;
+        const projectPath = path.join(rootDir, projectEntry.name);
+
+        let sessionDirs: fs.Dirent[];
+        try {
+            sessionDirs = fs.readdirSync(projectPath, { withFileTypes: true });
+        }
+        catch {
+            continue;
+        }
+
+        for (const sessionEntry of sessionDirs) {
+            if (!sessionEntry.isDirectory()) continue;
+            const sessionPath = path.join(projectPath, sessionEntry.name);
+
+            try {
+                const stat = fs.statSync(sessionPath);
+                if (stat.mtimeMs >= cutoff) continue;
+                fs.rmSync(sessionPath, { recursive: true, force: true });
+                removed.push(sessionPath);
+            }
+            catch {
+                // Best-effort cleanup; skip unreadable or locked dirs.
+            }
+        }
+
+        try {
+            if (fs.readdirSync(projectPath).length === 0) {
+                fs.rmdirSync(projectPath);
+            }
+        }
+        catch {
+            // Ignore; project dir may be in use or already gone.
+        }
+    }
+
+    return removed;
 }
 
 /**

@@ -201,4 +201,20 @@ describe("file-rollback index event wiring", () => {
         const shadowDir = path.join(shadowRoot, hashCwd(tmpDir), `ephemeral-${sessionId}`);
         expect(fs.existsSync(path.join(shadowDir, ".git"))).toBe(true);
     });
+
+    test("extension registration deletes shadow dirs older than one month", () => {
+        const shadowRoot = path.join(os.homedir(), ".pi", "agent", "file-rollback");
+        const staleDir = path.join(shadowRoot, "stale-project", "stale-session");
+        const freshDir = path.join(shadowRoot, "fresh-project", "fresh-session");
+        fs.mkdirSync(path.join(staleDir, ".git"), { recursive: true });
+        fs.mkdirSync(path.join(freshDir, ".git"), { recursive: true });
+        const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+        fs.utimesSync(staleDir, old, old);
+
+        makeHarness();
+
+        expect(fs.existsSync(staleDir)).toBe(false);
+        expect(fs.existsSync(path.dirname(staleDir))).toBe(false);
+        expect(fs.existsSync(freshDir)).toBe(true);
+    });
 });
