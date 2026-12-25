@@ -182,7 +182,8 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             onMessage: (from, content, compact) => deliverIncoming(from, LEAD_ID, content, compact),
             onTeammateDisconnect: id => postStatus(`Teammate "${id}" disconnected.`),
             onDisconnect: () => {
-                if (hubClient === leadClient) hubClient = undefined;
+                if (hubClient !== leadClient) return;
+                hubClient = undefined;
                 daemonState = undefined;
                 postStatus("Disconnected from the teammate hub.");
             },
@@ -203,6 +204,11 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         try {
             await candidate.connect(ATTACH_TIMEOUT_MS);
             const teammates = await candidate.request<TeammateInfo[]>("list", {}, { timeoutMs: ATTACH_TIMEOUT_MS });
+            if (!candidate.connected) {
+                candidate.close();
+                removeDaemonState(file);
+                return false;
+            }
             hubClient = candidate;
             daemonState = state;
             const lastConnected = [...teammates].reverse().find(t => t.paneId);
@@ -216,11 +222,28 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         }
     };
 
-    const getLeadClient = async (): Promise<TeammateClient> => {
-        if (hubClient?.connected) return hubClient;
+    interface LeadConnection {
+        client: TeammateClient;
+        state: DaemonState;
+    }
+
+    let leadQueue: Promise<unknown> = Promise.resolve();
+
+    /** Serialize lead setup so parallel spawn_teammate calls share one daemon instead of racing the state file. */
+    const serializeLead = <T>(task: () => Promise<T>): Promise<T> => {
+        const run = leadQueue.then(task);
+        leadQueue = run.catch(() => {});
+        return run;
+    };
+
+    const connectLead = async (): Promise<LeadConnection> => {
+        if (hubClient?.connected && daemonState) return { client: hubClient, state: daemonState };
         const ctx = latestCtx;
         if (!ctx) throw new Error("The session is not ready yet.");
-        if (await attachExistingLead(ctx)) return hubClient!;
+        if (await attachExistingLead(ctx)) {
+            if (hubClient?.connected && daemonState) return { client: hubClient, state: daemonState };
+            throw new Error("Disconnected from the teammate hub.");
+        }
 
         const key = leadSessionKey(ctx);
         const file = stateFileFor(key);
@@ -243,8 +266,10 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         }
         hubClient = candidate;
         daemonState = state;
-        return candidate;
+        return { client: candidate, state };
     };
+
+    const getLeadClient = (): Promise<LeadConnection> => serializeLead(connectLead);
 
     let lastTeammatePane: string | undefined;
     let paneQueue: Promise<unknown> = Promise.resolve();
@@ -302,12 +327,12 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 throw new Error(`Invalid teammate id "${params.id}". Use 1-32 letters, digits, "-" or "_", and not "${LEAD_ID}".`);
             }
 
-            const lead = await getLeadClient();
+            const { client: lead, state: leadState } = await getLeadClient();
             const existing = await lead.request<TeammateInfo[]>("list");
             if (existing.some(t => t.id === params.id)) throw new Error(`Teammate "${params.id}" already exists.`);
             await lead.request("register", { id: params.id });
 
-            const args = [`--${TEAMMATE_FLAG}`, encodeInit({ id: params.id, address: daemonState!.address, token: daemonState!.token })];
+            const args = [`--${TEAMMATE_FLAG}`, encodeInit({ id: params.id, address: leadState.address, token: leadState.token })];
             if (params.model) args.push("--model", params.model);
             const invocation = getPiInvocation(args);
 
@@ -503,7 +528,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 pi.setActiveTools(pi.getActiveTools().filter(name => name !== SPAWN_TOOL && name !== SEND_TOOL && name !== STOP_TOOL && name !== LIST_TOOL));
                 return;
             }
-            await attachExistingLead(ctx);
+            await serializeLead(() => attachExistingLead(ctx));
             return;
         }
 

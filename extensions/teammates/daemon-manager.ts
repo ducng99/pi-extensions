@@ -103,7 +103,7 @@ export async function spawnDaemon(sessionKey: string, stateFile: string, timeout
             if (spawnError) throw new Error(`Could not start the teammate hub daemon: ${spawnError.message}`);
             if (exited) throw new Error("The teammate hub daemon exited before becoming ready");
             const state = readDaemonState(stateFile);
-            if (state && state.sessionKey === sessionKey) {
+            if (state && state.sessionKey === sessionKey && state.pid === child.pid) {
                 child.removeListener("error", onError);
                 child.removeListener("exit", onExit);
                 child.unref();
@@ -120,7 +120,8 @@ export async function spawnDaemon(sessionKey: string, stateFile: string, timeout
         catch {
             // Process may already be gone
         }
-        removeDaemonState(stateFile);
+        const current = readDaemonState(stateFile);
+        if (!current || current.pid === child.pid) removeDaemonState(stateFile);
         throw error;
     }
 }

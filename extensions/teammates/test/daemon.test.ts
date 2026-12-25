@@ -85,3 +85,41 @@ describe("hub daemon", () => {
         expect(fs.existsSync(stateFile)).toBe(false);
     });
 });
+
+describe("hub daemon state ownership", () => {
+    test("a stopping daemon does not remove the state file of a newer daemon", async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-teammates-test-"));
+        const stateFile = path.join(dir, "state.json");
+        const sessionKey = "ownership-session";
+        const kill = (pid: number) => {
+            try {
+                process.kill(pid, "SIGTERM");
+            }
+            catch {
+                // Already stopped
+            }
+        };
+        cleanups.push(() => {
+            const state = readDaemonState(stateFile);
+            if (state) kill(state.pid);
+            fs.rmSync(dir, { recursive: true, force: true });
+        });
+
+        const firstState = await spawnDaemon(sessionKey, stateFile, 5_000);
+        const secondState = await spawnDaemon(sessionKey, stateFile, 5_000);
+        expect(secondState.pid).not.toBe(firstState.pid);
+
+        kill(firstState.pid);
+        await waitFor(() => {
+            try {
+                process.kill(firstState.pid, 0);
+                return false;
+            }
+            catch {
+                return true;
+            }
+        }, 3_000);
+
+        expect(readDaemonState(stateFile)).toEqual(secondState);
+    });
+});

@@ -74,10 +74,11 @@ async function stopAndExit(code: number): Promise<void> {
         // Best-effort close
     }
     try {
-        fs.rmSync(stateFile!, { force: true });
+        const current = JSON.parse(fs.readFileSync(stateFile!, "utf8")) as Partial<DaemonState>;
+        if (current.pid === process.pid) fs.rmSync(stateFile!, { force: true });
     }
     catch {
-        // Best-effort cleanup
+        // State file may already be gone
     }
     process.exit(code);
 }

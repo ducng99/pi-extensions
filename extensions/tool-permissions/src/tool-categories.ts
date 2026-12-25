@@ -26,8 +26,9 @@ export const DEFAULT_ALLOWED_TOOLS = new Set([
     "subagent",
     "codemode",
     "spawn_teammate",
-    "send_message",
     "stop_teammate",
+    "list_teammates",
+    "send_message",
 ]);
 
 // ============================================================================
