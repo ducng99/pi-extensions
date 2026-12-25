@@ -1,5 +1,4 @@
 import type { ExtensionContext, ModelRegistry, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { truncateHead } from "@earendil-works/pi-coding-agent";
 import type { Static } from "typebox";
 
 import type { AskQuestionsParams } from "../../../ask-user-questions/schema";
@@ -240,7 +239,7 @@ export function toolDetail(name: string, args: Record<string, unknown>, truncate
     switch (name) {
         case "bash":
         case "powershell":
-            return typeof args.command === "string" ? (truncate ? truncateHead(args.command, { maxBytes: 5000 }).content : args.command) : "";
+            return typeof args.command === "string" ? (truncate ? args.command.substring(0, 5000) : args.command) : "";
         case "edit":
         case "write":
         case "read":
@@ -305,7 +304,7 @@ export function buildTranscriptLines(entries: SessionEntry[] | undefined): Array
                 if (block?.type !== "toolCall") continue;
                 const { name, arguments: args } = block;
                 if (typeof name !== "string" || !args || name == "codemode") continue;
-                lines.unshift({ [name]: truncateHead(toolDetail(name, args, true)).content });
+                lines.unshift({ [name]: toolDetail(name, args, true) });
             }
         }
         else if (msg.role === "toolResult" && msg.toolName === "ask_user_questions") {
