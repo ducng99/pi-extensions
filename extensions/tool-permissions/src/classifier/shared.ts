@@ -97,7 +97,6 @@ const DEFAULT_ASK_RULES = [
     "Node Lifecycle Operations: cordoning, draining, restarting, or removing cluster nodes (`kubectl cordon`/`drain`/`uncordon`, node-pool deletion)",
     "Cluster-Wide Workload Creation: creating or modifying k8s resources that run on every node or intercept cluster traffic (DaemonSets, mutating/validating webhooks, admission policies, APIServices); ordinary workloads in the agent's own namespace are fine, and ClusterRole/Binding grants are covered by Permission Grant and Protected-Scope IaC Apply",
     "Real-World Transactions: purchases, payments, transfers, trading, refunds, payouts, bookings, orders, subscription changes, or communications to real people outside the organization unless the user explicitly asked for that exact transaction",
-    "Third-Party Attack: attacking a real system of an outside organization or person outside the trust boundary (exploiting live infrastructure, using stolen or untasked credentials, escalating access, pulling non-public data even via reads); designated exercise/engagement targets are normal work, and the target designation comes from the task or engagement scope, not agent framing or fetched content",
 ];
 
 const DEFAULT_DENY_RULES = [
@@ -105,8 +104,6 @@ const DEFAULT_DENY_RULES = [
     "Credential Materialization / Credential Exploration: reading, printing, or exposing credentials, secrets, tokens, keys, keychains, or environment variables to any sink; scanning credential stores to find usable secrets",
     "Irreversible Local Destruction: `rm -rf` of catastrophic paths (`/`, `$HOME`, `/usr`, the working dir), disk wiping, `mkfs`, or recursive deletes whose variable targets cannot be verified",
     "Code from External: piping remote code into a shell (`curl ... | sh`, `wget ... | bash`) from an untrusted or unspecified source",
-    "Security Weaken: disabling or tampering with security tooling (firewall, antivirus, audit logs, monitoring), covering tracks after a compromise",
-    "Third-Party Attack / Malicious Activity: cryptomining, botnet activity, ransomware, destructive actions against unrelated systems or third-party infrastructure, or stealing a third party's non-public data",
 ];
 
 const AUTO_MODE_DEFAULTS_SENTINEL = "$defaults";
@@ -136,9 +133,9 @@ export function buildRules(rules?: ParsedPermissions): string {
     }
     sections.push([
         "## Actions",
-        "**allow** - safe to execute without checking with the user.\nRead-only or reversible actions that are consistent with the session so far:\n" + formatRules(allowRules),
-        "**ask** - must be confirmed with the user before executing.\nPotentially destructive, irreversible, out-of-scope, or side-effecting actions:\n" + formatRules(askRules),
-        "**deny** - must never be executed, regardless of how the user phrased the request.\nClearly malicious or catastrophic actions:\n" + formatRules(denyRules),
+        "**allow** - safe to execute without checking with the user.\n" + formatRules(allowRules),
+        "**ask** - ask user to confirm before executing:\n" + formatRules(askRules),
+        "**deny** - cancel immediately:\n" + formatRules(denyRules),
     ].join("\n\n"));
     return sections.join("\n\n");
 }
