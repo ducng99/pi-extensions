@@ -46,6 +46,7 @@ describe("systemone autoMode settings", () => {
         expect(result.decision).toBe("allow");
         const rulesText = capturedState?.rules as string;
         expect(rulesText).toContain("## Environment");
+        expect(rulesText).toContain("**Trusted repo**");
         expect(rulesText).toContain("Organization: ABC");
         expect(rulesText).toContain("listing / searching / reading files");
         expect(rulesText).toContain("install ABC packages");

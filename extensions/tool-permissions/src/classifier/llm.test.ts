@@ -96,6 +96,7 @@ describe("llm classifier", () => {
         const content = message.content as string;
         expect(content).toContain("# Rules");
         expect(content).toContain("Organization: ABC");
+        expect(content).not.toContain("**Trusted repo**");
         expect(content).toContain("install ABC packages");
         expect(content).toContain("# Session Context");
         expect(content).toContain("- cwd: /work");
@@ -114,6 +115,30 @@ describe("llm classifier", () => {
                 },
             },
         });
+    });
+
+    test("includes default environment entries unless $defaults is omitted", async () => {
+        await classifyToolCall("bash", { command: "ls" });
+
+        const content = capturedContext!.messages[0]!.content as string;
+        expect(content).toContain("## Environment");
+        expect(content).toContain("**Trusted repo**");
+        expect(content).not.toContain("$defaults");
+    });
+
+    test("includes default environment entries with $defaults and custom entries", async () => {
+        const rules = parseClaudePerms(JSON.stringify({
+            autoMode: {
+                environment: ["$defaults", "Organization: ABC"],
+            },
+        }));
+
+        await classifyToolCall("bash", { command: "ls" }, { rules });
+
+        const content = capturedContext!.messages[0]!.content as string;
+        expect(content).toContain("**Trusted repo**");
+        expect(content).toContain("Organization: ABC");
+        expect(content).not.toContain("$defaults");
     });
 
     test("renders prompt history, permission rules and git status as markdown", async () => {
