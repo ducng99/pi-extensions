@@ -51,6 +51,12 @@ export function isDaemonRunning(state: DaemonState): boolean {
     }
 }
 
+/** True when a connection error proves nothing listens on the hub address, even if its pid is in use (possibly by another process). */
+export function isHubSocketGone(error: unknown): boolean {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return code === "ENOENT" || code === "ECONNREFUSED";
+}
+
 export function removeDaemonState(file: string): void {
     try {
         fs.rmSync(file, { force: true });

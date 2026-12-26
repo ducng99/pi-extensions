@@ -11,14 +11,16 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getMarkdownTheme, truncateLine } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Text } from "@earendil-works/pi-tui";
+import fs from "fs";
 
 import { getPiInvocation } from "../shared/pi-invocation/index";
 import { requestTeammatePanes, TeammateClient } from "./client";
-import { type DaemonState, isDaemonRunning, readDaemonState, removeDaemonState, spawnDaemon, stateFileFor } from "./daemon-manager";
+import { type DaemonState, isDaemonRunning, isHubSocketGone, readDaemonState, removeDaemonState, spawnDaemon, stateFileFor } from "./daemon-manager";
 import type { TeammateInfo } from "./hub";
 import { chooseTeammatePlacement } from "./layout";
 import { decodeInit, encodeInit, LEAD_ID, TEAMMATE_FLAG, TEAMMATE_ID_PATTERN } from "./protocol";
 import { ListTeammatesParams, SendMessageParams, SpawnTeammateParams, StopTeammateParams } from "./schema";
+import { createTeammateSessionFile, removeUnusedSessionFile } from "./session-file";
 import { isInsideTmux, isTmuxInstalled, killPane, listWindowPanes, paneExists, splitPane } from "./tmux";
 
 const MESSAGE_TYPE = "teammate-message";
@@ -192,7 +194,9 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         return leadClient;
     };
 
+    /** Returns false when no hub is running for this session, and throws when one is running but cannot be reached. */
     const attachExistingLead = async (ctx: ExtensionContext): Promise<boolean> => {
+        if (hubClient?.connected && daemonState) return true;
         const key = leadSessionKey(ctx);
         const file = stateFileFor(key);
         stateFile = file;
@@ -202,26 +206,20 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             return false;
         }
         const candidate = createLeadClient({ id: LEAD_ID, address: state.address, token: state.token });
-        const giveUp = (reason: string): false => {
-            const alive = isDaemonRunning(state);
-            candidate.close();
-            if (!alive) removeDaemonState(file);
-            else ctx.ui.notify(`Could not reconnect to the teammate hub: ${reason}`, "warning");
-            return false;
-        };
         try {
             await candidate.connect(ATTACH_TIMEOUT_MS);
-        }
-        catch (error) {
-            return giveUp(error instanceof Error ? error.message : String(error));
-        }
-        try {
             await requestTeammatePanes(candidate, { timeoutMs: ATTACH_TIMEOUT_MS });
+            if (!candidate.connected) throw new Error("the hub closed the connection");
         }
         catch (error) {
-            return giveUp(error instanceof Error ? error.message : String(error));
+            candidate.close();
+            if (isHubSocketGone(error) || !isDaemonRunning(state)) {
+                removeDaemonState(file);
+                return false;
+            }
+            const reason = error instanceof Error ? error.message : String(error);
+            throw new Error(`Could not reconnect to the running teammate hub (pid ${state.pid}): ${reason}`, { cause: error });
         }
-        if (!candidate.connected) return giveUp("the hub closed the connection");
         hubClient = candidate;
         daemonState = state;
         return true;
@@ -239,6 +237,15 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         const run = leadQueue.then(task);
         leadQueue = run.catch(() => {});
         return run;
+    };
+
+    /** The hub client of this lead session, reattaching to a running hub if the connection was lost. */
+    const getAttachedClient = async (): Promise<TeammateClient | undefined> => {
+        if (hubClient?.connected) return hubClient;
+        const ctx = latestCtx;
+        if (!ctx || !isInsideTmux()) return undefined;
+        await serializeLead(() => attachExistingLead(ctx));
+        return hubClient?.connected ? hubClient : undefined;
     };
 
     const connectLead = async (): Promise<LeadConnection> => {
@@ -341,17 +348,25 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             if (existing.some(t => t.id === params.id)) throw new Error(`Teammate "${params.id}" already exists.`);
             await lead.request("register", { id: params.id });
 
+            const leadSessionFile = ctx.sessionManager.getSessionFile();
+            const teammateSessionFile = leadSessionFile && fs.existsSync(leadSessionFile)
+                ? createTeammateSessionFile(ctx.sessionManager.getCwd(), ctx.sessionManager.getSessionDir(), leadSessionFile)
+                : undefined;
+
             const args = [`--${TEAMMATE_FLAG}`, encodeInit({ id: params.id, address: leadState.address, token: leadState.token })];
+            if (teammateSessionFile) args.push("--session", teammateSessionFile);
             if (params.model) args.push("--model", params.model);
             const invocation = getPiInvocation(args);
 
             let paneId: string | undefined;
+            let connected = false;
             try {
                 paneId = await placeTeammatePane(lead, params.id, ctx.cwd, invocation, signal);
                 await lead.request("wait", { id: params.id, timeoutMs: CONNECT_TIMEOUT_MS }, {
                     timeoutMs: CONNECT_TIMEOUT_MS + 5_000,
                     signal,
                 });
+                connected = true;
                 if (params.task) await lead.send(params.id, params.task);
             }
             catch (error) {
@@ -362,6 +377,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                     // Registration may already be gone
                 }
                 if (paneId) await killPane(pi, paneId);
+                if (teammateSessionFile && !connected) fs.rmSync(teammateSessionFile, { force: true });
                 throw error;
             }
 
@@ -408,9 +424,10 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 await client.send(to, params.message, compact);
             }
             else {
-                if (!hubClient?.connected) throw new Error(`No teammates are running. Start one with ${SPAWN_TOOL} first.`);
+                const lead = await getAttachedClient();
+                if (!lead) throw new Error(`No teammates are running. Start one with ${SPAWN_TOOL} first.`);
                 if (to === LEAD_ID) throw new Error("This is the lead session; choose a teammate id.");
-                await hubClient.send(to, params.message, compact);
+                await lead.send(to, params.message, compact);
             }
             return {
                 content: [{ type: "text", text: `Message delivered to "${to}".` }],
@@ -435,8 +452,9 @@ export default function teammatesExtension(pi: ExtensionAPI) {
     });
 
     const stopTeammate = async (id: string): Promise<string | undefined> => {
-        if (!hubClient?.connected) throw new Error(`Unknown teammate "${id}". Known teammates: (none)`);
-        const result = await hubClient.request<{ paneId?: string | null }>("stop", { id, graceMs: SHUTDOWN_GRACE_MS });
+        const lead = await getAttachedClient();
+        if (!lead) throw new Error(`Unknown teammate "${id}". Known teammates: (none)`);
+        const result = await lead.request<{ paneId?: string | null }>("stop", { id, graceMs: SHUTDOWN_GRACE_MS });
         const paneId = result.paneId ?? undefined;
         if (paneId && await paneExists(pi, paneId)) await killPane(pi, paneId);
         return paneId;
@@ -484,10 +502,11 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 teammates = await client.request<TeammateInfo[]>("list");
             }
             else {
-                if (!hubClient?.connected) {
+                const lead = await getAttachedClient();
+                if (!lead) {
                     return { content: [{ type: "text", text: "No teammates running." }], details: { teammates: [] } };
                 }
-                teammates = await hubClient.request<TeammateInfo[]>("list");
+                teammates = await lead.request<TeammateInfo[]>("list");
             }
             return {
                 content: [{ type: "text", text: formatTeammateList(teammates) }],
@@ -507,12 +526,13 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 ctx.ui.notify(`This session is teammate "${client.id}" (${client.connected ? "connected" : "disconnected"}).`, "info");
                 return;
             }
-            if (!hubClient?.connected) {
-                ctx.ui.notify("No teammates running.", "info");
-                return;
-            }
             try {
-                const teammates = await hubClient.request<TeammateInfo[]>("list");
+                const lead = await getAttachedClient();
+                if (!lead) {
+                    ctx.ui.notify("No teammates running.", "info");
+                    return;
+                }
+                const teammates = await lead.request<TeammateInfo[]>("list");
                 if (teammates.length === 0) {
                     ctx.ui.notify("No teammates running.", "info");
                     return;
@@ -536,7 +556,12 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 pi.setActiveTools(pi.getActiveTools().filter(name => name !== SPAWN_TOOL && name !== SEND_TOOL && name !== STOP_TOOL && name !== LIST_TOOL));
                 return;
             }
-            await serializeLead(() => attachExistingLead(ctx));
+            try {
+                await serializeLead(() => attachExistingLead(ctx));
+            }
+            catch (error) {
+                ctx.ui.notify((error as Error).message, "warning");
+            }
             return;
         }
 
@@ -617,7 +642,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         flushDeferredMessages();
     });
 
-    pi.on("session_shutdown", async (event) => {
+    pi.on("session_shutdown", async (event, ctx) => {
         latestCtx = undefined;
         pendingCompaction = undefined;
         compacting = false;
@@ -629,8 +654,13 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             compactionEndTimer = undefined;
         }
         if (client) {
-            if (event.reason === "quit") client.close();
-            else client.closeForReload();
+            if (event.reason === "quit") {
+                removeUnusedSessionFile(ctx.sessionManager);
+                client.close();
+            }
+            else {
+                client.closeForReload();
+            }
             client = undefined;
             return;
         }
