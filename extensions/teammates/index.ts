@@ -16,9 +16,10 @@ import { getPiInvocation } from "../shared/pi-invocation/index";
 import { TeammateClient } from "./client";
 import { type DaemonState, readDaemonState, removeDaemonState, spawnDaemon, stateFileFor } from "./daemon-manager";
 import type { TeammateInfo } from "./hub";
+import { chooseTeammatePlacement } from "./layout";
 import { decodeInit, encodeInit, LEAD_ID, TEAMMATE_FLAG, TEAMMATE_ID_PATTERN } from "./protocol";
 import { ListTeammatesParams, SendMessageParams, SpawnTeammateParams, StopTeammateParams } from "./schema";
-import { isInsideTmux, isTmuxInstalled, killPane, paneExists, splitPane } from "./tmux";
+import { isInsideTmux, isTmuxInstalled, killPane, listWindowPanes, paneExists, splitPane } from "./tmux";
 
 const MESSAGE_TYPE = "teammate-message";
 const STATUS_TYPE = "teammate-status";
@@ -46,7 +47,7 @@ function formatTeammateList(teammates: TeammateInfo[]): string {
     return teammates.map((t) => {
         const state = t.connected ? (t.working ? "working" : "idle") : "starting";
         const context = t.contextPercent === null ? "unknown" : `${Math.round(t.contextPercent)}%`;
-        return `${t.id}  ${t.paneId ?? "-"}  ${state}  context: ${context}`;
+        return `${t.id}  ${state}  context: ${context}`;
     }).join("\n");
 }
 
@@ -203,7 +204,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         const candidate = createLeadClient({ id: LEAD_ID, address: state.address, token: state.token });
         try {
             await candidate.connect(ATTACH_TIMEOUT_MS);
-            const teammates = await candidate.request<TeammateInfo[]>("list", {}, { timeoutMs: ATTACH_TIMEOUT_MS });
+            await candidate.request("panes", {}, { timeoutMs: ATTACH_TIMEOUT_MS });
             if (!candidate.connected) {
                 candidate.close();
                 removeDaemonState(file);
@@ -211,8 +212,6 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             }
             hubClient = candidate;
             daemonState = state;
-            const lastConnected = [...teammates].reverse().find(t => t.paneId);
-            lastTeammatePane = lastConnected?.paneId;
             return true;
         }
         catch {
@@ -271,22 +270,26 @@ export default function teammatesExtension(pi: ExtensionAPI) {
 
     const getLeadClient = (): Promise<LeadConnection> => serializeLead(connectLead);
 
-    let lastTeammatePane: string | undefined;
     let paneQueue: Promise<unknown> = Promise.resolve();
 
-    /** The first teammate goes beside the lead; later ones stack below the most recent teammate pane. Serialized so parallel spawns stack correctly. */
-    const placeTeammatePane = (cwd: string, invocation: { command: string; args: string[] }, signal: AbortSignal | undefined): Promise<string> => {
+    /** Place a teammate pane in the first column with fewer than four panes, or open a new column. Serialized so parallel spawns see each other's panes. */
+    const placeTeammatePane = (lead: TeammateClient, id: string, cwd: string, invocation: { command: string; args: string[] }, signal: AbortSignal | undefined): Promise<string> => {
         const placement = paneQueue.then(async () => {
-            const stackOn = lastTeammatePane && await paneExists(pi, lastTeammatePane) ? lastTeammatePane : undefined;
+            const leadPaneId = process.env.TMUX_PANE!;
+            const panes = await listWindowPanes(pi, leadPaneId, signal);
+            const teammates = await lead.request<{ id: string; paneId?: string }[]>("panes");
+            const teammatePaneIds = new Set(teammates.map(t => t.paneId).filter((paneId): paneId is string => typeof paneId === "string"));
+            const target = chooseTeammatePlacement(panes, teammatePaneIds, leadPaneId);
             const paneId = await splitPane(pi, {
-                target: stackOn ?? process.env.TMUX_PANE!,
-                direction: stackOn ? "vertical" : "horizontal",
+                target: target.target,
+                direction: target.direction,
+                fullSize: target.fullSize,
                 cwd,
                 command: invocation.command,
                 args: invocation.args,
                 signal,
             });
-            lastTeammatePane = paneId;
+            await lead.request("set_pane", { id, paneId });
             return paneId;
         });
         paneQueue = placement.catch(() => {});
@@ -338,8 +341,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
 
             let paneId: string | undefined;
             try {
-                paneId = await placeTeammatePane(ctx.cwd, invocation, signal);
-                await lead.request("set_pane", { id: params.id, paneId });
+                paneId = await placeTeammatePane(lead, params.id, ctx.cwd, invocation, signal);
                 await lead.request("wait", { id: params.id, timeoutMs: CONNECT_TIMEOUT_MS }, {
                     timeoutMs: CONNECT_TIMEOUT_MS + 5_000,
                     signal,
@@ -358,8 +360,8 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             }
 
             const summary = params.task
-                ? `Teammate "${params.id}" started in tmux pane ${paneId} and received its task.`
-                : `Teammate "${params.id}" started in tmux pane ${paneId}. Send it a task with ${SEND_TOOL}.`;
+                ? `Teammate "${params.id}" started and received its task.`
+                : `Teammate "${params.id}" started. Send it a task with ${SEND_TOOL}.`;
             return {
                 content: [{ type: "text", text: summary }],
                 details: { id: params.id, paneId },
@@ -449,7 +451,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             const id = params.id.trim();
             const paneId = await stopTeammate(id);
             return {
-                content: [{ type: "text", text: `Teammate "${id}" stopped${paneId ? ` and tmux pane ${paneId} closed` : ""}.` }],
+                content: [{ type: "text", text: `Teammate "${id}" stopped.` }],
                 details: { id, paneId },
             };
         },
@@ -630,7 +632,6 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         const active = hubClient;
         hubClient = undefined;
         daemonState = undefined;
-        lastTeammatePane = undefined;
         if (!active) {
             if (event.reason !== "reload" && stateFile) removeDaemonState(stateFile);
             return;

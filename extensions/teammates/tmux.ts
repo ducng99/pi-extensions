@@ -2,6 +2,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import fs from "fs";
 import path from "path";
 
+import type { PaneGeometry } from "./layout";
+
 export function isTmuxInstalled(): boolean {
     const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
     const names = process.platform === "win32" ? ["tmux.exe", "tmux"] : ["tmux"];
@@ -28,6 +30,8 @@ export interface SplitOptions {
     /** Pane to split. */
     target: string;
     direction: "horizontal" | "vertical";
+    /** Span the full window instead of the target pane's size. */
+    fullSize?: boolean;
     cwd: string;
     command: string;
     args: string[];
@@ -63,6 +67,7 @@ export async function splitPane(pi: ExtensionAPI, options: SplitOptions): Promis
         "split-window",
         "-d",
         options.direction === "horizontal" ? "-h" : "-v",
+        ...(options.fullSize ? ["-f"] : []),
         "-t", options.target,
         "-c", options.cwd,
         ...envArgs,
@@ -77,6 +82,22 @@ export async function splitPane(pi: ExtensionAPI, options: SplitOptions): Promis
     }
     await pi.exec("tmux", ["select-layout", "-E", "-t", paneId], { timeout: 5_000 });
     return paneId;
+}
+
+export async function listWindowPanes(pi: ExtensionAPI, targetPane: string, signal?: AbortSignal): Promise<PaneGeometry[]> {
+    const result = await pi.exec("tmux", [
+        "list-panes",
+        "-t", targetPane,
+        "-F", "#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height}",
+    ], { signal, timeout: 5_000 });
+    if (result.code !== 0) return [];
+    const panes: PaneGeometry[] = [];
+    for (const line of result.stdout.split("\n")) {
+        const [id, left, top, width, height] = line.trim().split(/\s+/);
+        if (!id || left === undefined || top === undefined || width === undefined || height === undefined) continue;
+        panes.push({ id, left: Number(left), top: Number(top), width: Number(width), height: Number(height) });
+    }
+    return panes;
 }
 
 export async function paneExists(pi: ExtensionAPI, paneId: string): Promise<boolean> {

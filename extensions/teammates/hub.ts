@@ -327,6 +327,8 @@ export class TeammateHub {
             }
             case "list":
                 return this.list();
+            case "panes":
+                return this.listPanes();
             case "wait": {
                 const id = requireString(params, "id");
                 const timeoutMs = typeof params.timeoutMs === "number" ? params.timeoutMs : 60_000;
@@ -372,6 +374,11 @@ export class TeammateHub {
 
     has(id: string): boolean {
         return this.teammates.has(id);
+    }
+
+    /** Pane ids of every registered teammate without querying their live status. */
+    listPanes(): { id: string; paneId?: string }[] {
+        return [...this.teammates.values()].map(t => ({ id: t.id, paneId: t.paneId }));
     }
 
     /** Query every registered teammate for its live status; unconnected or unresponsive ones report idle with unknown context. */
