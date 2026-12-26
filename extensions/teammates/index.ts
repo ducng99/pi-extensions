@@ -13,8 +13,8 @@ import { getMarkdownTheme, truncateLine } from "@earendil-works/pi-coding-agent"
 import { Container, Markdown, Text } from "@earendil-works/pi-tui";
 
 import { getPiInvocation } from "../shared/pi-invocation/index";
-import { TeammateClient } from "./client";
-import { type DaemonState, readDaemonState, removeDaemonState, spawnDaemon, stateFileFor } from "./daemon-manager";
+import { requestTeammatePanes, TeammateClient } from "./client";
+import { type DaemonState, isDaemonRunning, readDaemonState, removeDaemonState, spawnDaemon, stateFileFor } from "./daemon-manager";
 import type { TeammateInfo } from "./hub";
 import { chooseTeammatePlacement } from "./layout";
 import { decodeInit, encodeInit, LEAD_ID, TEAMMATE_FLAG, TEAMMATE_ID_PATTERN } from "./protocol";
@@ -202,23 +202,29 @@ export default function teammatesExtension(pi: ExtensionAPI) {
             return false;
         }
         const candidate = createLeadClient({ id: LEAD_ID, address: state.address, token: state.token });
+        const giveUp = (reason: string): false => {
+            const alive = isDaemonRunning(state);
+            candidate.close();
+            if (!alive) removeDaemonState(file);
+            else ctx.ui.notify(`Could not reconnect to the teammate hub: ${reason}`, "warning");
+            return false;
+        };
         try {
             await candidate.connect(ATTACH_TIMEOUT_MS);
-            await candidate.request("panes", {}, { timeoutMs: ATTACH_TIMEOUT_MS });
-            if (!candidate.connected) {
-                candidate.close();
-                removeDaemonState(file);
-                return false;
-            }
-            hubClient = candidate;
-            daemonState = state;
-            return true;
         }
-        catch {
-            candidate.close();
-            removeDaemonState(file);
-            return false;
+        catch (error) {
+            return giveUp(error instanceof Error ? error.message : String(error));
         }
+        try {
+            await requestTeammatePanes(candidate, { timeoutMs: ATTACH_TIMEOUT_MS });
+        }
+        catch (error) {
+            return giveUp(error instanceof Error ? error.message : String(error));
+        }
+        if (!candidate.connected) return giveUp("the hub closed the connection");
+        hubClient = candidate;
+        daemonState = state;
+        return true;
     };
 
     interface LeadConnection {
@@ -277,7 +283,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         const placement = paneQueue.then(async () => {
             const leadPaneId = process.env.TMUX_PANE!;
             const panes = await listWindowPanes(pi, leadPaneId, signal);
-            const teammates = await lead.request<{ id: string; paneId?: string }[]>("panes");
+            const teammates = await requestTeammatePanes(lead);
             const teammatePaneIds = new Set(teammates.map(t => t.paneId).filter((paneId): paneId is string => typeof paneId === "string"));
             const target = chooseTeammatePlacement(panes, teammatePaneIds, leadPaneId);
             const paneId = await splitPane(pi, {
@@ -633,7 +639,10 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         hubClient = undefined;
         daemonState = undefined;
         if (!active) {
-            if (event.reason !== "reload" && stateFile) removeDaemonState(stateFile);
+            if (event.reason !== "reload" && stateFile) {
+                const state = readDaemonState(stateFile);
+                if (!state || !isDaemonRunning(state)) removeDaemonState(stateFile);
+            }
             return;
         }
         if (event.reason === "reload") {

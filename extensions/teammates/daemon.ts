@@ -10,6 +10,7 @@ import { DAEMON_STATE_VERSION, type DaemonState } from "./daemon-manager.ts";
 import { TeammateHub } from "./hub.ts";
 
 const DEFAULT_IDLE_AFTER_LEAD_DISCONNECT_MS = 30_000;
+const DEFAULT_RELOAD_RECONNECT_MS = 120_000;
 
 function argValue(flag: string): string | undefined {
     const index = process.argv.indexOf(flag);
@@ -32,8 +33,17 @@ if (!stateFile || !sessionKey) {
 }
 
 const idleTimeoutMs = Number(process.env.PI_TEAMMATES_IDLE_MS ?? "") || DEFAULT_IDLE_AFTER_LEAD_DISCONNECT_MS;
+const reloadReconnectMs = Number(process.env.PI_TEAMMATES_RECONNECT_MS ?? "") || DEFAULT_RELOAD_RECONNECT_MS;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let stopping = false;
+
+function startIdleTimer(delayMs: number): void {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+        idleTimer = undefined;
+        void stopAndExit(0);
+    }, delayMs);
+}
 
 const hub = new TeammateHub({
     onLeadConnect: () => {
@@ -42,13 +52,8 @@ const hub = new TeammateHub({
             idleTimer = undefined;
         }
     },
-    onLeadDisconnect: () => {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-            idleTimer = undefined;
-            void stopAndExit(0);
-        }, idleTimeoutMs);
-    },
+    onLeadDisconnect: () => startIdleTimer(idleTimeoutMs),
+    onLeadReloadDisconnect: () => startIdleTimer(reloadReconnectMs),
     onShutdownRequested: () => {
         setTimeout(() => void stopAndExit(0), 50);
     },

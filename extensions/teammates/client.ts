@@ -6,6 +6,7 @@
 
 import net from "net";
 
+import type { TeammateInfo } from "./hub.ts";
 import { attachDecoder, type Frame, parseAddress, type TeammateInit, type TeammateStatus, writeFrame } from "./protocol.ts";
 
 const ACK_TIMEOUT_MS = 10_000;
@@ -220,5 +221,21 @@ export class TeammateClient {
         if (!socket || socket.destroyed) return;
         writeFrame(socket, { type: "reloading" });
         socket.end();
+    }
+}
+
+/**
+ * Pane ids of every registered teammate. Older hubs do not know the "panes" request,
+ * so fall back to "list" (which carries the same pane ids) when the hub rejects it.
+ */
+export async function requestTeammatePanes(client: TeammateClient, options?: RequestOptions): Promise<{ id: string; paneId?: string }[]> {
+    try {
+        return await client.request<{ id: string; paneId?: string }[]>("panes", {}, options);
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.includes("Unknown request method")) throw error;
+        const teammates = await client.request<TeammateInfo[]>("list", {}, options);
+        return teammates.map(t => ({ id: t.id, paneId: t.paneId }));
     }
 }

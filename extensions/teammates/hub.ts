@@ -56,6 +56,8 @@ export interface HubEvents {
     onLeadConnect?: () => void;
     /** The lead session disconnected without announcing a reload. */
     onLeadDisconnect?: () => void;
+    /** The lead session disconnected after announcing a reload, expecting to reconnect. */
+    onLeadReloadDisconnect?: () => void;
     /** The lead session asked the daemon to shut down after the acknowledgement is written. */
     onShutdownRequested?: () => void;
 }
@@ -204,6 +206,7 @@ export class TeammateHub {
                 this.rejectPendingFor(socket);
                 if (this.leadReloading) {
                     this.leadReloading = false;
+                    this.events.onLeadReloadDisconnect?.();
                     return;
                 }
                 this.events.onLeadDisconnect?.();

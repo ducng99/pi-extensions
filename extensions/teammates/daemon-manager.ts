@@ -41,6 +41,16 @@ export function readDaemonState(file: string): DaemonState | undefined {
     }
 }
 
+export function isDaemonRunning(state: DaemonState): boolean {
+    try {
+        process.kill(state.pid, 0);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+
 export function removeDaemonState(file: string): void {
     try {
         fs.rmSync(file, { force: true });

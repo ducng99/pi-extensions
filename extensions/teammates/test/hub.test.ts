@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "fs";
 import net from "net";
 
-import { TeammateClient } from "../client";
+import { requestTeammatePanes, TeammateClient } from "../client";
 import { TeammateHub } from "../hub";
 import { attachDecoder, decodeInit, encodeInit, FrameDecoder, LEAD_ID, parseAddress, type TeammateStatus, writeFrame } from "../protocol";
 
@@ -298,6 +298,31 @@ for (const transport of ["unix", "tcp"] as const) {
             await expect(other.client.request("register", { id: "third" })).rejects.toThrow("Only the lead session");
         });
 
+        test("lead reload disconnect is reported separately from an abrupt disconnect", async () => {
+            const events: string[] = [];
+            const hub = new TeammateHub({
+                onMessage: () => {},
+                onLeadDisconnect: () => events.push("disconnect"),
+                onLeadReloadDisconnect: () => events.push("reload-disconnect"),
+            });
+            await hub.start({ transport });
+            cleanups.push(() => hub.close());
+
+            const lead = new TeammateClient({ id: LEAD_ID, address: hub.address, token: hub.token }, { onMessage: () => {} });
+            cleanups.push(() => lead.close());
+            await lead.connect(2000);
+            lead.closeForReload();
+            await Bun.sleep(50);
+            expect(events).toEqual(["reload-disconnect"]);
+
+            const replacement = new TeammateClient({ id: LEAD_ID, address: hub.address, token: hub.token }, { onMessage: () => {} });
+            cleanups.push(() => replacement.close());
+            await replacement.connect(2000);
+            replacement.close();
+            await Bun.sleep(50);
+            expect(events).toEqual(["reload-disconnect", "disconnect"]);
+        });
+
         test("waitForConnection times out", async () => {
             const { hub } = await startHub(transport);
             hub.register("slow");
@@ -334,6 +359,27 @@ test("a client ignores frames that arrive after closeForReload", async () => {
     client.closeForReload();
     await Bun.sleep(50);
     expect(received).toEqual([]);
+});
+
+test("requestTeammatePanes falls back to list on hubs without the panes request", async () => {
+    const server = net.createServer((socket) => {
+        socket.setEncoding("utf8");
+        attachDecoder(socket, (frame) => {
+            if (frame.type === "hello") writeFrame(socket, { type: "welcome" });
+            else if (frame.type === "request" && frame.method === "panes") writeFrame(socket, { type: "ack", seq: frame.seq, error: "Unknown request method \"panes\"" });
+            else if (frame.type === "request" && frame.method === "list") writeFrame(socket, { type: "ack", seq: frame.seq, result: [{ id: "worker", paneId: "%7" }] });
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("expected a TCP address");
+
+    const client = new TeammateClient({ id: LEAD_ID, address: `tcp:127.0.0.1:${address.port}`, token: "token" }, { onMessage: () => {} });
+    cleanups.push(() => client.close());
+    await client.connect(2000);
+
+    expect(await requestTeammatePanes(client)).toEqual([{ id: "worker", paneId: "%7" }]);
 });
 
 test("closing the hub removes the unix socket directory", async () => {
