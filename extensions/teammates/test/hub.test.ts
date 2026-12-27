@@ -244,21 +244,22 @@ for (const transport of ["unix", "tcp"] as const) {
             await expect(hub.stop("worker", 50)).rejects.toThrow("Unknown teammate");
         });
 
-        test("list queries teammates for working state and context percent", async () => {
+        test("list queries teammates for working state and context tokens", async () => {
             const { hub } = await startHub(transport);
             hub.register("pending");
-            let status: TeammateStatus = { working: true, contextPercent: 42.5 };
+            let status: TeammateStatus = { working: true, contextTokens: 85_000, maxTokens: 200_000 };
             await connectTeammate(hub, "worker", () => status);
 
             expect(await hub.list()).toEqual([
-                { id: "pending", paneId: undefined, connected: false, working: false, contextPercent: null },
-                { id: "worker", paneId: undefined, connected: true, working: true, contextPercent: 42.5 },
+                { id: "pending", paneId: undefined, connected: false, working: false, contextTokens: null, maxTokens: null },
+                { id: "worker", paneId: undefined, connected: true, working: true, contextTokens: 85_000, maxTokens: 200_000 },
             ]);
 
-            status = { working: false, contextPercent: 60 };
+            status = { working: false, contextTokens: 120_000, maxTokens: 200_000 };
             const afterChange = await hub.list();
             expect(afterChange.find(t => t.id === "worker")?.working).toBe(false);
-            expect(afterChange.find(t => t.id === "worker")?.contextPercent).toBe(60);
+            expect(afterChange.find(t => t.id === "worker")?.contextTokens).toBe(120_000);
+            expect(afterChange.find(t => t.id === "worker")?.maxTokens).toBe(200_000);
         });
 
         test("list reports unknown status when a teammate does not answer", async () => {
@@ -284,7 +285,7 @@ for (const transport of ["unix", "tcp"] as const) {
 
             const list = await hub.list(50);
             expect(list).toEqual([
-                { id: "worker", paneId: "%9", connected: true, working: false, contextPercent: null },
+                { id: "worker", paneId: "%9", connected: true, working: false, contextTokens: null, maxTokens: null },
             ]);
         });
 

@@ -45,7 +45,7 @@ async function setup() {
         }
         attachDecoder(socket, (frame) => {
             if (frame.type === "hello") writeFrame(socket, { type: "welcome" });
-            else if (frame.type === "request") writeFrame(socket, { type: "ack", seq: frame.seq, result: [{ id: "worker", connected: true, working: false, contextPercent: null }] });
+            else if (frame.type === "request") writeFrame(socket, { type: "ack", seq: frame.seq, result: [{ id: "worker", connected: true, working: false, contextTokens: null, maxTokens: null }] });
         });
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));

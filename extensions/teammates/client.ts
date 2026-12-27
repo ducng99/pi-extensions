@@ -129,7 +129,7 @@ export class TeammateClient {
                 return;
             case "request": {
                 if (frame.method === "status") {
-                    const status = this.events.getStatus?.() ?? { working: false, contextPercent: null };
+                    const status = this.events.getStatus?.() ?? { working: false, contextTokens: null, maxTokens: null };
                     writeFrame(socket, { type: "ack", seq: frame.seq, result: status });
                 }
                 else {

@@ -20,7 +20,8 @@ export interface TeammateInfo {
     paneId?: string;
     connected: boolean;
     working: boolean;
-    contextPercent: number | null;
+    contextTokens: number | null;
+    maxTokens: number | null;
 }
 
 interface Teammate {
@@ -394,7 +395,8 @@ export class TeammateHub {
                 paneId: t.paneId,
                 connected: socket !== undefined,
                 working: status?.working ?? false,
-                contextPercent: status?.contextPercent ?? null,
+                contextTokens: status?.contextTokens ?? null,
+                maxTokens: status?.maxTokens ?? null,
             };
         }));
     }
@@ -563,9 +565,11 @@ function safeEqual(a: string, b: string): boolean {
 
 function parseStatus(value: unknown): TeammateStatus {
     const record = typeof value === "object" && value ? value as Record<string, unknown> : {};
-    const percent = record.contextPercent;
+    const tokens = record.contextTokens;
+    const maxTokens = record.maxTokens;
     return {
         working: record.working === true,
-        contextPercent: typeof percent === "number" && Number.isFinite(percent) ? percent : null,
+        contextTokens: typeof tokens === "number" && Number.isFinite(tokens) ? tokens : null,
+        maxTokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? maxTokens : null,
     };
 }

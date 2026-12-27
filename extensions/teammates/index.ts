@@ -48,7 +48,7 @@ function formatTeammateList(teammates: TeammateInfo[]): string {
     if (teammates.length === 0) return "No teammates running.";
     return teammates.map((t) => {
         const state = t.connected ? (t.working ? "working" : "idle") : "starting";
-        const context = t.contextPercent === null ? "unknown" : `${Math.round(t.contextPercent)}%`;
+        const context = t.contextTokens === null ? "unknown" : `${t.contextTokens}/${t.maxTokens ?? "?"}`;
         return `${t.id}  ${state}  context: ${context}`;
     }).join("\n");
 }
@@ -414,6 +414,7 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         promptGuidelines: [
             `Use ${SEND_TOOL} to hand work to teammates and to report results back; the receiving session sees only what you put in the message, so include all needed context.`,
             `Never send thank-you, acknowledgement, or other pure courtesy messages with ${SEND_TOOL}; they cost tokens and add nothing.`,
+            `Set compact: true on ${SEND_TOOL} when the recipient's context has reached above 200K tokens or when the new message is not highly relevant to their previous task.`,
         ],
         parameters: SendMessageParams,
 
@@ -488,8 +489,8 @@ export default function teammatesExtension(pi: ExtensionAPI) {
     pi.registerTool({
         name: LIST_TOOL,
         label: "List Teammates",
-        description: "List all teammates in the team, whether each is working or idle, and its session context usage percent.",
-        promptSnippet: "List teammates with their working state and context percent",
+        description: "List all teammates in the team, whether each is working or idle, and its session context usage as tokens/max tokens.",
+        promptSnippet: "List teammates with their working state and context tokens/max tokens",
         promptGuidelines: [
             `Use ${LIST_TOOL} to check what teammates exist, whether they are working, and how full their context is.`,
         ],
@@ -575,10 +576,14 @@ export default function teammatesExtension(pi: ExtensionAPI) {
                 latestCtx?.ui.setStatus("teammates", undefined);
                 postStatus("Disconnected from the lead session.");
             },
-            getStatus: () => ({
-                working,
-                contextPercent: latestCtx?.getContextUsage()?.percent ?? null,
-            }),
+            getStatus: () => {
+                const usage = latestCtx?.getContextUsage();
+                return {
+                    working,
+                    contextTokens: usage?.tokens ?? null,
+                    maxTokens: usage?.contextWindow ?? null,
+                };
+            },
         });
         try {
             await client.connect();

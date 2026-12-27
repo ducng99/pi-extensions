@@ -16,7 +16,8 @@ export interface TeammateInit {
 
 export interface TeammateStatus {
     working: boolean;
-    contextPercent: number | null;
+    contextTokens: number | null;
+    maxTokens: number | null;
 }
 
 export type Frame
