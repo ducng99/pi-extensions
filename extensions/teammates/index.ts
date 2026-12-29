@@ -567,7 +567,6 @@ export default function teammatesExtension(pi: ExtensionAPI) {
         }
 
         pi.setActiveTools(pi.getActiveTools().filter(name => name !== SPAWN_TOOL && name !== STOP_TOOL));
-        if (!pi.getSessionName()) pi.setSessionName(`teammate: ${init.id}`);
 
         client = new TeammateClient(init, {
             onMessage: (from, content, compact) => deliverIncoming(from, init.id, content, compact),
