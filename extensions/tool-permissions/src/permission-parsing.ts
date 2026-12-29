@@ -10,6 +10,11 @@ export interface PermissionRule {
     pattern: string;
 }
 
+/** Render a rule in Claude settings syntax, e.g. `Bash(cat .env *)`. */
+export function formatPermissionRule(rule: PermissionRule): string {
+    return `${rule.category}(${rule.pattern})`;
+}
+
 /**
  * Tool categories whose rule pattern is a file path (as opposed to a bash
  * command string, a URL, an agent name, ...). Only these get `~` expanded to

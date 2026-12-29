@@ -1,5 +1,6 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
+import type { PermissionRule } from "../permission-parsing";
 import type { ClassifierSessionContext } from "../session-context";
 
 /**
@@ -8,6 +9,8 @@ import type { ClassifierSessionContext } from "../session-context";
  * `decision` is the action to take. When the decision is `"ask"`, an optional
  * `reason` may explain *why* it is being asked (e.g. the bash command was too
  * complex to analyze or failed to parse).
+ *
+ * `rule` is the explicit rule that produced the decision, when one matched.
  *
  * `outOfBoundsPath` is set when the ask was triggered by a file path outside
  * the allowed boundary; the UI uses it to offer a session-scoped allow for
@@ -18,6 +21,7 @@ export type PermissionDecision = {
     reason?: string;
     notify?: string;
     outOfBoundsPath?: string;
+    rule?: PermissionRule;
 };
 
 /** Reason shown when a bash command could not be parsed by tree-sitter. */

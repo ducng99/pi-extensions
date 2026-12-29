@@ -118,7 +118,7 @@ export async function checkPermission(
 
     // 1. Deny — highest priority
     for (const rule of merged.deny) {
-        if (ruleMatches(rule)) return { decision: "deny" };
+        if (ruleMatches(rule)) return { decision: "deny", rule };
     }
 
     // 2. Ask

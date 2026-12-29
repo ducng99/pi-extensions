@@ -147,7 +147,7 @@ export async function checkShellPermission(
     for (const leafCmd of commands) {
         for (const rule of merged.deny) {
             if (rule.category === category && spec.matchRule(rule.pattern, leafCmd)) {
-                return { decision: "deny" };
+                return { decision: "deny", rule };
             }
         }
     }

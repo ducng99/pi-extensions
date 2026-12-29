@@ -76,7 +76,7 @@ export function checkMcpPermission(toolName: string, merged: ParsedPermissions):
         mcpSpecMatches(rule.category, toolName) && matchPattern(rule.pattern, "");
 
     for (const rule of merged.deny) {
-        if (matchesRule(rule)) return { decision: "deny" };
+        if (matchesRule(rule)) return { decision: "deny", rule };
     }
     for (const rule of merged.ask) {
         if (matchesRule(rule)) return { decision: "ask" };

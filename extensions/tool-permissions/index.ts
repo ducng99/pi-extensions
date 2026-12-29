@@ -32,7 +32,7 @@ import { initParser } from "./src/bash-parser/index";
 import { loadClassifier } from "./src/classifier";
 import { formatConfirmMessage } from "./src/confirmation-message";
 import { checkPermission, type PermissionMode } from "./src/permission-check";
-import { parseClaudePerms, type ParsedPermissions } from "./src/permission-parsing";
+import { formatPermissionRule, parseClaudePerms, type ParsedPermissions } from "./src/permission-parsing";
 import { parseProxyResponse, slimEntries } from "./src/proxy";
 import { SessionAllowlist } from "./src/session-allowlist";
 import { buildSessionContext, type ExecFn } from "./src/session-context";
@@ -212,7 +212,7 @@ export default function (pi: ExtensionAPI) {
             }
             return {
                 block: true,
-                reason: decision.reason ?? `${toolName} is denied by your permission settings.`,
+                reason: `\`${toolName}\` is denied` + (decision.reason ?? " by user permission rule" + (decision.rule ? `: ${formatPermissionRule(decision.rule)}` : "")),
             };
         }
 
@@ -274,12 +274,12 @@ export default function (pi: ExtensionAPI) {
                 if (customResult.message) {
                     return {
                         block: true,
-                        reason: `User denied ${toolName}: ${customResult.message}`,
+                        reason: `User denied \`${toolName}\`: "${customResult.message}"`,
                     };
                 }
                 return {
                     block: true,
-                    reason: `${toolName} was denied by user.`,
+                    reason: `\`${toolName}\` was denied by user`,
                     terminate: true,
                 };
             }
@@ -299,7 +299,7 @@ export default function (pi: ExtensionAPI) {
 
             return {
                 block: true,
-                reason: `${toolName} was denied by user.`,
+                reason: `\`${toolName}\` was denied by user`,
                 terminate: true,
             };
         }
