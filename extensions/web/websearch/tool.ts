@@ -25,7 +25,7 @@ function formatResults(data: WebSearchResponse): string {
             contentSection = "Content:\n```\n" + content + "\n```";
         }
 
-        return `Title: ${title}\nURL: ${r.url}\n${contentSection}`.trimEnd();
+        return `Title: ${title}\nURL: ${r.url}\n${contentSection}`;
     });
 
     return lines.length > 0 ? lines.join("\n\n---\n\n") : "No results found.";
@@ -40,7 +40,7 @@ export default function websearchTool(pi: ExtensionAPI) {
         name: "websearch",
         label: "WebSearch",
         promptSnippet: "Search the web and returns search result information formatted as search result blocks, including links",
-        description: `Search the web to get information beyound knowledge cutoff. The current month is ${CURRENT_MONTH_YEAR}. You MUST use this year when searching for recent information, documentation, or current events`,
+        description: `Search the web to get information beyond knowledge cutoff. The current month is ${CURRENT_MONTH_YEAR}. You MUST use this year when searching for recent information, documentation, or current events`,
         promptGuidelines: [
             "Use websearch for current information beyond knowledge cutoff",
         ],
