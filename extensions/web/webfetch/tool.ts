@@ -13,7 +13,7 @@ import { WebContentCache } from "../../shared/web-content-cache/index";
 import { FirecrawlError, scrapeUrl } from "./firecrawl";
 import { WebFetchParams } from "./schema";
 
-const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
+const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
 
 /** Structured details returned for every webfetch result. */
 interface WebFetchDetails {
