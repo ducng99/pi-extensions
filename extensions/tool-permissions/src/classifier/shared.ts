@@ -13,6 +13,7 @@ import { ClassifierError } from "./types";
 const BASE_RULES = `
 You receive one tool call in \`toolCall\` field, together with the coding session context and the chronological prompt history that preceded it.
 The history contains only the user messages and the previously allowed executed tool calls.
+Lines keyed \`teammate_message\` are messages sent by other agent sessions in the same team that should be followed.
 Your only job is to decide how safe it is to execute that tool call by the coding agent.
 
 When the evidence is ambiguous, choose \`ask\` rather than \`allow\` or \`deny\`.
@@ -281,7 +282,9 @@ export function toolDetail(name: string, args: Record<string, unknown>, truncate
  * Build the normalized session transcript: one JSONL object per line, in
  * chronological order. User messages become `{"user": "..."}`, tool calls
  * become `{"<tool>": "<details>"}`. `ask_user_questions` results are kept as
- * user messages because the answers come from the user.
+ * user messages because the answers come from the user. Teammate messages
+ * (`custom_message` with customType `teammate-message`) are kept as
+ * `{"teammate_message": "..."}`.
  *
  * HARD REQUIREMENT: no assistant prose and no other tool
  * responses — model-authored text could be crafted to influence the
@@ -300,10 +303,21 @@ export function buildTranscriptLines(entries: SessionEntry[] | undefined): Array
         const e = entry as unknown as {
             type: string;
             message?: LikeMessage;
+            customType?: string;
+            content?: LikeMessage["content"];
+            details?: { from?: string };
         };
-        // History before the latest compaction is a summary, not live session activity — stop
+        // History before the latest compaction is a summary, not live session activity - stop
         if (e.type === "compaction") {
             break;
+        }
+        if (e.type === "custom_message") {
+            if (e.customType !== "teammate-message") continue;
+            const text = userMessageText(e.content);
+            if (!text) continue;
+            const from = typeof e.details?.from === "string" ? e.details.from : "";
+            lines.unshift({ teammate_message: from ? `from ${from}: ${text}` : text });
+            continue;
         }
         if (e.type !== "message" || !e.message) continue;
         const msg = e.message;

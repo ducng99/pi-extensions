@@ -207,6 +207,34 @@ describe("llm classifier", () => {
         expect(content).toContain("user: Database: Postgres (Recommended)");
     });
 
+    test("includes teammate messages as teammate_message lines", async () => {
+        const entries = [
+            { type: "custom_message", customType: "teammate-status", content: "Teammate \"worker\" disconnected.", display: true },
+            {
+                type: "custom_message",
+                customType: "teammate-message",
+                content: "<message from=\"lead\">\nRefactor the parser.\n</message>",
+                display: true,
+                details: { from: "lead", to: "worker" },
+            },
+            {
+                type: "custom_message",
+                customType: "teammate-message",
+                content: [{ type: "text", text: "Run the test suite too." }],
+                display: true,
+                details: { from: "helper", to: "worker" },
+            },
+        ] as unknown as NonNullable<Parameters<typeof classifyToolCall>[2]>["entries"];
+
+        await classifyToolCall("bash", { command: "bun test" }, { entries });
+
+        const content = capturedContext!.messages[0]!.content as string;
+        expect(content).toContain('teammate_message: from lead: <message from="lead">');
+        expect(content).toContain("Refactor the parser.");
+        expect(content).toContain("teammate_message: from helper: Run the test suite too.");
+        expect(content).not.toContain("disconnected");
+    });
+
     test("labels are mapped case-insensitively", async () => {
         replyText = "{\"label\":\" DENY \",\"reason\":\"Recursive delete of root is destructive.\"}";
         const result = await classifyToolCall("bash", { command: "rm -rf /" });
