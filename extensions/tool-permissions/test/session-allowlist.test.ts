@@ -56,6 +56,13 @@ describe("SessionAllowlist", () => {
         expect(allowlist.allows("webfetch", { url: "https://example.com" })).toBe(true);
     });
 
+    test("list returns approved keys in insertion order", () => {
+        const allowlist = new SessionAllowlist();
+        allowlist.add("edit", { path: "src/a.ts" });
+        allowlist.add("bash", { command: "npm test" });
+        expect(allowlist.list()).toEqual(["edit:src/a.ts", "bash:npm test"]);
+    });
+
     test("clear removes all entries", () => {
         const allowlist = new SessionAllowlist();
         allowlist.add("edit", { path: "src/a.ts" });
@@ -63,6 +70,7 @@ describe("SessionAllowlist", () => {
         expect(allowlist.size).toBe(2);
         allowlist.clear();
         expect(allowlist.size).toBe(0);
+        expect(allowlist.list()).toEqual([]);
         expect(allowlist.allows("edit", { path: "src/a.ts" })).toBe(false);
     });
 

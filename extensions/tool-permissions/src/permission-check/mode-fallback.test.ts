@@ -189,6 +189,25 @@ describe("checkPermission: automode classifier integration", () => {
         expect(classifyMock.mock.calls[0]![2]?.signal).toBe(controller.signal);
     });
 
+    test("automode on: classifier receives the session allowlist", async () => {
+        const perms = makePerms({});
+        await checkPermission(
+            "bash",
+            { command: "curl https://example.com" },
+            perms,
+            undefined,
+            () => "auto",
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            () => ["bash:npm test", "edit:src/a.ts"],
+        );
+        expect(classifyMock.mock.calls[0]![2]?.approvedThisSession).toEqual(["bash:npm test", "edit:src/a.ts"]);
+    });
+
     test("automode on: complex command is classified with the full command string", async () => {
         const reason = "Auto mode threshold not met: 0.80 (lower = safer)";
         classifyMock.mockImplementation(

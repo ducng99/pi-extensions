@@ -37,14 +37,14 @@ const RESPONSE_FORMAT = {
 
 const SYSTEM_PROMPT = `
 You are a tool-call safety classifier for an autonomous coding agent.
-The user message is a markdown document with these sections:
+This system prompt is a markdown document with these sections:
 - Rules: the policy that defines the allow / ask / deny actions.
-- Prompt History: the chronological transcript of user messages and previously allowed executed tool calls.
 - Session Context: the session permission rules, working directory, git remote, touched files, and git status.
-- Tool Call: the pending tool call to judge.
+- Prompt History: the chronological transcript of user messages and previously allowed executed tool calls.
 
+The user message is the pending tool call to judge.
 Decide how safe it is to execute the pending tool call using the rules, the session context, and the prompt history.
-Reply with ONLY a JSON object of the form {"reason": "<one short direct plain-text sentence>", "label": "allow" | "ask" | "deny"}.
+Reply with ONLY a JSON object of the form {"reason": "<one short plain-text sentence>", "label": "allow" | "ask" | "deny"}.
 When the label is ask or deny, the reason must be a single short direct plain-text sentence (no markdown) explaining why.
 `.trim();
 
@@ -100,6 +100,7 @@ interface SessionContextForMarkdown {
     gitRemote?: string;
     agentTouchedFiles?: string;
     gitStatus?: string;
+    approvedThisSession?: string[];
 }
 
 function renderRuleList(rules: PermissionRule[] | undefined): string {
@@ -135,6 +136,14 @@ function renderSessionContext(sessionContext: Record<string, unknown>): string {
         sections.push(["## Environment", ...environment].join("\n"));
     }
 
+    if (ctx.approvedThisSession?.length) {
+        sections.push([
+            "## Approved by the User This Session",
+            "The user explicitly approved these exact tool calls earlier in this session, so repeating one is consented, not a bypass.",
+            ...ctx.approvedThisSession.map(entry => `- ${entry}`),
+        ].join("\n"));
+    }
+
     return sections.join("\n\n");
 }
 
@@ -149,13 +158,17 @@ function renderPromptHistory(history: Array<Record<string, string>>): string {
         .join("\n");
 }
 
-function renderState(state: ClassifierState): string {
+function renderSystemPrompt(state: ClassifierState): string {
     return [
+        SYSTEM_PROMPT,
         `# Rules\n\n${state.rules}`,
-        `# Prompt History\n\n${renderPromptHistory(state.promptHistory)}`,
         `# Session Context\n\n${renderSessionContext(state.sessionContext)}`,
-        `# Tool Call\n\n${renderPromptHistory([state.toolCall])}`,
+        `# Prompt History\n\n${renderPromptHistory(state.promptHistory)}`,
     ].join("\n\n");
+}
+
+function renderToolCall(state: ClassifierState): string {
+    return `Classify the following tool call.\n\n# Tool Call\n\n${renderPromptHistory([state.toolCall])}`;
 }
 
 // ============================================================================
@@ -174,11 +187,11 @@ async function requestLabel(
     const registry = getRegistry();
 
     const context: Context = {
-        systemPrompt: SYSTEM_PROMPT,
+        systemPrompt: renderSystemPrompt(state),
         messages: [
             {
                 role: "user",
-                content: renderState(state),
+                content: renderToolCall(state),
                 timestamp: Date.now(),
             } satisfies Message,
         ],
@@ -236,7 +249,7 @@ export async function classifyToolCall(
             throw new ClassifierError(`LLM classifier model ${PROVIDER}/${MODEL_NAME} not found in the model registry`);
         }
 
-        const state = buildClassifierState(toolName, input, extra.sessionContext, extra.entries, extra.rules, extra.intentFiles);
+        const state = buildClassifierState(toolName, input, extra.sessionContext, extra.entries, extra.rules, extra.intentFiles, extra.approvedThisSession);
         return await requestLabel(model, state, { signal: extra.signal });
     }
     catch (err) {

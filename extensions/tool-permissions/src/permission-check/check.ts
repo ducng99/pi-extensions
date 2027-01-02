@@ -66,6 +66,7 @@ export async function checkPermission(
     isSessionAllowed?: (path: string) => boolean,
     intentFiles?: ContextFile[],
     ctx?: ExtensionContext,
+    sessionApprovals?: () => string[],
 ): Promise<PermissionDecision> {
     // Shell tools (bash / powershell) get command-level parsing: each
     // sub-command is matched against `Bash(...)` rules and analyzed for paths.
@@ -74,7 +75,7 @@ export async function checkPermission(
         // Load the grammar on first use (idempotent). A load failure is not
         // fatal: the parse returns "error" and the command is asked.
         await shellSpec.ensureInitialized().catch(() => {});
-        return await checkShellPermission(shellSpec, input, merged, cwd, getMode, signal, sessionContextProvider, sessionEntriesProvider, isSessionAllowed, intentFiles, ctx);
+        return await checkShellPermission(shellSpec, input, merged, cwd, getMode, signal, sessionContextProvider, sessionEntriesProvider, isSessionAllowed, intentFiles, ctx, sessionApprovals);
     }
 
     // read/edit/write on .pi/.claude is always asked — these files control
@@ -102,6 +103,7 @@ export async function checkPermission(
                     entries: sessionEntriesProvider?.(),
                     rules: merged,
                     intentFiles,
+                    approvedThisSession: sessionApprovals?.(),
                 }));
         }
         return mcpDecision;
@@ -158,6 +160,7 @@ export async function checkPermission(
                 entries: sessionEntriesProvider?.(),
                 rules: merged,
                 intentFiles,
+                approvedThisSession: sessionApprovals?.(),
             }));
     }
 

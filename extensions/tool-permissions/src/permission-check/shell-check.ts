@@ -122,6 +122,7 @@ export async function checkShellPermission(
     isSessionAllowed?: (path: string) => boolean,
     intentFiles?: ContextFile[],
     ctx?: ExtensionContext,
+    sessionApprovals?: () => string[],
 ): Promise<PermissionDecision> {
     const cmd = input.command;
     if (typeof cmd !== "string") return { decision: "ask" };
@@ -267,6 +268,7 @@ export async function checkShellPermission(
                     entries: sessionEntriesProvider?.(),
                     rules: merged,
                     intentFiles,
+                    approvedThisSession: sessionApprovals?.(),
                 }),
             );
         }

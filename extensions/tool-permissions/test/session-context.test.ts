@@ -124,13 +124,29 @@ describe("buildSessionContext", () => {
         expect(ctx.recentToolCalls).toEqual(["write: new.ts"]);
     });
 
-    test("gitRemote parses SSH and HTTPS remote URLs", async () => {
+    test("gitRemote parses SSH and HTTPS remote URLs into host/path origins", async () => {
         const exec = makeExec([
             { args: ["remote", "get-url", "origin"], stdout: "git@github.com:org/repo.git\n", code: 0 },
             { args: ["status", "--porcelain=v1"], stdout: "", code: 0 },
         ]);
         const ctx = await buildSessionContext(asEntries([]), "/repo", exec);
-        expect(ctx.gitRemote).toBe("github.com");
+        expect(ctx.gitRemote).toBe("github.com/org/repo");
+    });
+
+    test("gitRemote strips credentials, ports and the .git suffix from URL forms", async () => {
+        for (const [remote, expected] of [
+            ["https://user:token@github.com/org/repo.git", "github.com/org/repo"],
+            ["ssh://git@github.com:22/org/sub/repo.git", "github.com/org/sub/repo"],
+            ["https://github.com/org/repo/", "github.com/org/repo"],
+            ["/srv/git/repo.git", "/srv/git/repo"],
+        ] as const) {
+            const exec = makeExec([
+                { args: ["remote", "get-url", "origin"], stdout: `${remote}\n`, code: 0 },
+                { args: ["status", "--porcelain=v1"], stdout: "", code: 0 },
+            ]);
+            const ctx = await buildSessionContext(asEntries([]), "/repo", exec);
+            expect(ctx.gitRemote).toBe(expected);
+        }
     });
 
     test("gitRemote falls back to first listed remote when origin is missing", async () => {
@@ -141,7 +157,7 @@ describe("buildSessionContext", () => {
             { args: ["status", "--porcelain=v1"], stdout: "", code: 0 },
         ]);
         const ctx = await buildSessionContext(asEntries([]), "/repo", exec);
-        expect(ctx.gitRemote).toBe("gitlab.com");
+        expect(ctx.gitRemote).toBe("gitlab.com/org/repo");
     });
 
     test("git status preserves the porcelain leading space and is included", async () => {

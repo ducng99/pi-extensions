@@ -102,7 +102,7 @@ export async function classifyToolCall(
             throw new ClassifierError(`Decision classifier model ${PROVIDER}/${MODEL_NAME} not found in the model registry`);
         }
 
-        const state = buildClassifierState(toolName, input, extra.sessionContext, extra.entries, extra.rules, extra.intentFiles);
+        const state = buildClassifierState(toolName, input, extra.sessionContext, extra.entries, extra.rules, extra.intentFiles, extra.approvedThisSession);
         return await requestLabel(model, state, { signal: extra.signal });
     }
     catch (err) {

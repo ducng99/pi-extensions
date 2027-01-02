@@ -51,6 +51,11 @@ export class SessionAllowlist {
         this.keys.add(this.keyFor(toolName, input));
     }
 
+    /** Approved (tool:argString) keys in insertion order, for the classifier's session context. */
+    list(): string[] {
+        return Array.from(this.keys);
+    }
+
     /**
      * Remember a resolved out-of-bounds path as approved for the rest of this
      * session. Used for bash commands, where the exact command string is not a

@@ -15,7 +15,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 export interface ClassifierSessionContext {
     /** Current working directory. Always populated. */
     cwd: string;
-    /** Host parsed from the repo's configured remote (e.g. "github.com"). Undefined if not a git repo. */
+    /** Credential-free origin parsed from the repo's configured remote (e.g. "github.com/org/repo"). Undefined if not a git repo. */
     gitRemote?: string;
     /** `git status --porcelain` output, truncated. Undefined when not a repo or git unavailable. */
     gitStatus?: string;
@@ -121,18 +121,38 @@ function userMessageText(content: LikeMessage["content"]): string {
         .trim();
 }
 
-/** Parse the hostname out of a git remote URL (SSH or HTTPS forms). */
-function parseRemoteHost(url: string): string | undefined {
-    // git@github.com:org/repo.git  →  github.com
-    const scp = url.match(/^[\w.]+@([^:/]+):/);
-    if (scp) return scp[1];
-    // https://github.com/org/repo.git  |  ssh://git@github.com:22/org/repo.git  →  github.com
+/** Strip a `.git` suffix and trailing slashes from a remote path. */
+function normalizeRemotePath(path: string): string {
+    return path.replace(/\.git$/, "").replace(/\/+$/, "");
+}
+
+/**
+ * Parse a git remote URL into a credential-free `host/path` origin (e.g.
+ * `github.com/org/repo`). Handles scp-style SSH, `scheme://` URLs (with or
+ * without credentials/port), and local paths.
+ */
+function parseRemoteOrigin(url: string): string | undefined {
+    const trimmed = url.trim();
+    if (!trimmed) return undefined;
+
+    // git@github.com:org/repo.git  ->  github.com/org/repo
+    const scp = trimmed.match(/^[\w.+-]+@([^:/\s]+):(.+)$/);
+    if (scp?.[1] && scp[2]) return `${scp[1]}/${normalizeRemotePath(scp[2])}`;
+
+    // Local path (absolute, home-relative, or Windows drive): keep it as-is.
+    if (trimmed.startsWith("/") || trimmed.startsWith("~") || /^[a-zA-Z]:[\\/]/.test(trimmed)) {
+        return normalizeRemotePath(trimmed) || undefined;
+    }
+
+    // https://user:token@github.com/org/repo.git  |  ssh://git@github.com:22/org/repo.git
     try {
-        const u = new URL(url.includes("://") ? url : `https://${url}`);
-        return u.hostname || undefined;
+        const u = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+        const path = normalizeRemotePath(u.pathname).replace(/^\/+/, "");
+        if (!path) return undefined;
+        return u.hostname ? `${u.hostname}/${path}` : `/${path}`;
     }
     catch {
-        return undefined;
+        return normalizeRemotePath(trimmed) || undefined;
     }
 }
 
@@ -228,7 +248,7 @@ async function resolveRemoteHost(exec: ExecFn, cwd: string): Promise<string | un
             res = await exec("git", ["remote", "get-url", first], { cwd, timeout: 3000 });
             if (res.code !== 0) return undefined;
         }
-        return parseRemoteHost(res.stdout.trim());
+        return parseRemoteOrigin(res.stdout.trim());
     }
     catch {
         return undefined;

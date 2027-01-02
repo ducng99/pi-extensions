@@ -42,9 +42,6 @@ let parserInitialized = false;
 let initPromise: Promise<void> | null = null;
 let permissionMode: PermissionMode = "auto";
 
-/** Tools whose command strings are analyzed per sub-command (never session-allowed as a whole). */
-const SHELL_TOOLS = new Set(["bash", "powershell"]);
-
 /**
  * Status text for the active permission mode: yellow for auto mode, red for
  * allow mode, none when off.
@@ -162,12 +159,11 @@ export default function (pi: ExtensionAPI) {
         const { ctx, agent } = options;
         const promptTitle = agent ? `[${agent}] Allow ${toolName}?` : `Allow ${toolName}?`;
 
-        // Session-scoped approvals: a prior "Yes, allow this session" decision
-        // skips both the permission check and the prompt. Shell commands are
-        // excluded from this fast path because each invocation is independent
-        // (different command strings) and a session-wide allow for `bash` or
-        // `powershell` would be too coarse to be useful.
-        if (!SHELL_TOOLS.has(toolName) && sessionAllowlist.allows(toolName, input)) {
+        // Session-scoped approvals: a prior "Yes, allow this session"
+        // decision skips both the permission check and the prompt. For shell
+        // tools the key is the exact command string, so only the identical
+        // command is skipped, not `bash` as a whole.
+        if (sessionAllowlist.allows(toolName, input)) {
             return undefined;
         }
 
@@ -204,6 +200,7 @@ export default function (pi: ExtensionAPI) {
             path => sessionAllowlist.allowsOutOfBoundsPath(path),
             options.contextFiles,
             ctx,
+            () => sessionAllowlist.list(),
         );
 
         if (decision.decision === "deny") {
@@ -231,22 +228,16 @@ export default function (pi: ExtensionAPI) {
                     ? `Yes, allow this session for ${outOfBoundsPath}`
                     : "Yes, allow this session";
 
-                // Out-of-bounds asks always offer the session-scoped allow: for
-                // file tools it keys the exact tool+path pair, while for shell
-                // tools the approved path itself is remembered (a whole command
-                // string would be too coarse). Other shell asks stay two-option
-                // because a session-wide allow for the tool would be ambiguous.
-                const sessionOptionAllowed = Boolean(outOfBoundsPath) || !SHELL_TOOLS.has(toolName);
-                const options: PermissionSelectorOption[] = sessionOptionAllowed
-                    ? [
-                            { label: "Yes", kind: "allow" },
-                            { label: allowSessionLabel, kind: "allowSession" },
-                            { label: "No", kind: "denyWithMessage" },
-                        ]
-                    : [
-                            { label: "Yes", kind: "allow" },
-                            { label: "No", kind: "denyWithMessage" },
-                        ];
+                // The session-scoped allow keys the exact tool+argument pair
+                // (for file tools the path, for shell tools the full command
+                // string), so it never clears anything but the identical call.
+                // Out-of-bounds approvals are additionally scoped to the
+                // checked path, which is what bash decisions re-check.
+                const options: PermissionSelectorOption[] = [
+                    { label: "Yes", kind: "allow" },
+                    { label: allowSessionLabel, kind: "allowSession" },
+                    { label: "No", kind: "denyWithMessage" },
+                ];
 
                 return new PermissionSelector(contextMsg, question, done, {
                     maxTitleLines: Math.max(4, Math.min(12, Math.floor(rows * 0.35))),
